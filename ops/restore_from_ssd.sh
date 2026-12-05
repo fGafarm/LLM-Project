@@ -54,6 +54,10 @@ DIRS=(
   "tw_financial_analysis/raw_mops"
   "us_financial_analysis/us_xbrl_store"
   "us_financial_analysis/edgar_data"
+  "financial_analysis_system/Report本番用"
+  "StockFlow/x_auto_poster"
+  "PDF_Getter"
+  ".claude"
 )
 FILES=(
   "backend/.env"

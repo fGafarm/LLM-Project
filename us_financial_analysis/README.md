@@ -18,10 +18,12 @@
 取込漏れの監査はルートの `us_yuho_audit.py` (手動)。
 サイト用 JSON にするのは `StockFlow/scripts/generate_us_tw_companies.py`。
 
-**SEC の生データは Mac にまだありません** (旧 E:/PDF/US Company)。米国企業を更新するときは、SEC から
+**SEC の生データは `edgar_data/` にあります** (2026-12-06 に外付け SSD の旧 E:/PDF/US Company から取込。
+companyfacts 19,293社・company_tickers.json・10-K 原本 503社、計 19GB)。ただし **中身は 2026-03-07 時点**。
+米国企業を新しい決算で更新するときは、SEC から取り直してから `companyfacts_to_xbrl_store.py` を実行します:
 `company_tickers.json` (https://www.sec.gov/files/company_tickers.json) と companyfacts 一式
 (https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zip を展開した `CIK##########.json`) を
-`edgar_data/` と `edgar_data/companyfacts/` に置いてから `companyfacts_to_xbrl_store.py` を実行します。
+`edgar_data/` と `edgar_data/companyfacts/` に上書きで置く。
 SEC へのアクセスには User-Agent に連絡先が必要なので、`backend/.env` の `SEC_CONTACT_EMAIL` を設定しておくこと。
 
 旧 LLM 補完ツール (`llm_patch_extractor.py`) と Windows 用 bat は `../archive/` に移しました。

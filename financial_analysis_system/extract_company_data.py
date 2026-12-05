@@ -2,7 +2,7 @@
 """
 【役割】分割PDFから従業員・大株主・役員・沿革を抽出 → company_data/
 【呼び出し元】手動
-【状態】入力待ち。パスは対応済み (2026-12-05 にリポ相対・環境変数化) だが、入力の分割 PDF (pdf_split/・SPLIT_PDF_ROOT) が Mac に無い。pdfplumber が必要。一覧: financial_analysis_system/README.md
+【状態】手動ツール。Mac で動作確認済み (2026-12-06)。入力の分割 PDF (pdf_split/・SPLIT_PDF_ROOT) は 2015〜2025年・3,862社 (2026-01 時点)。pdfplumber が必要。一覧: financial_analysis_system/README.md
 
 Company Data Extractor - Split PDF → Structured JSON
 有価証券報告書の分割PDFから企業情報を構造化抽出する
@@ -18,13 +18,14 @@ import os
 import sys
 import io
 import time
+import unicodedata
 from pathlib import Path
 from datetime import datetime
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
-# 入力 = 有報PDFを章ごとに分割したフォルダ (旧 E:/PDF/本番用PDF分割)。Mac には未配置 → SPLIT_PDF_ROOT で指定
+# 入力 = 有報PDFを章ごとに分割したフォルダ (旧 E:/PDF/本番用PDF分割。2026-12-06 に Mac へ取込済み)。別の場所なら SPLIT_PDF_ROOT
 PDF_BASE = Path(os.environ.get("SPLIT_PDF_ROOT") or (Path(__file__).resolve().parent.parent / "pdf_split"))
 OUTPUT_DIR = Path(os.environ.get("COMPANY_DATA_DIR") or (Path(__file__).resolve().parent / "company_data"))
 
@@ -804,8 +805,10 @@ def extract_rd(company_dir: Path, year: str) -> dict:
 # =============================================================================
 def extract_company(company_dir: Path, year: str = "2024") -> dict:
     """1社分の全データを抽出"""
-    dir_name = company_dir.name
-    code_match = re.match(r'(\d+)_(.+)', dir_name)
+    # Mac ではフォルダ名が NFD (濁点が別文字) のことがあるので NFC に揃える。
+    # コードは英字入り (130A など) も受ける (旧版は \d+ で、182件が company_code 空・社名にコード混入)
+    dir_name = unicodedata.normalize("NFC", company_dir.name)
+    code_match = re.match(r'([0-9][0-9A-Z]{3})_(.+)', dir_name)
     code = code_match.group(1) if code_match else ""
     name = code_match.group(2) if code_match else dir_name
 

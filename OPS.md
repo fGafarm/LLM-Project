@@ -121,10 +121,13 @@ cd ~/dev/kinmyaku
 
 ## 8. Claude Code・自動化
 
-- **Windows 時代のスキル (`/daily-ops`・`/recover-pipeline`・`/pre-push`・`/adsense-recheck`・`/x-daily`) は Mac に移っていない**。必要なら作り直す (中身は §2・§4・§5 がそのまま手順になる)。
+- **スキル** (`/daily-ops`・`/recover-pipeline`・`/pre-push`・`/adsense-recheck`・`/article-draft`・`/x-daily`・`/tanshin-tweet`) は 2026-12-06 に Mac 版へ移植済み。置き場は `.claude/` (git 管理外・SSD バックアップの対象)。一覧は `.claude/skills/README.md`。
 - `ops/ops_auto_diag.sh` — 異常時だけ `claude -p` (読み取り専用) で診断を `logs/ops_advice.md` に保存。launchd 登録は費用が発生するのでユーザー判断 (ops/README.md)。claude CLI が PATH に必要。
 - **push・削除・再抽出・launchd 登録・外部投稿を伴う操作は自動化しない** (人間の承認を残す)。
-- X 運用ツール (x_auto_poster) はこのリポには無い。運用ルールは Claude メモリ (`feedback_x_scheduling_live_post_bug.md` ほか) と旧版 OPS.md §8 を参照。
+- **X 運用ツール** は `StockFlow/x_auto_poster/` (kinmyakucode 側で gitignore・SSD バックアップの対象)。2026-12-06 に SSD の Windows コピーから取込み、
+  短信 PDF の置き場 (`ir_tanshin/`、環境変数 IR_TANSHIN_DIR) と Chrome の起動 (`start_chrome_debug.sh`、専用プロファイル ~/chrome_debug_profile) を Mac 化した。
+  **Mac での初回は x.com へのログインが必要**。運用ルールは `/x-daily` と Claude メモリ (`feedback_x_scheduling_live_post_bug.md` ほか)。
+  キューに 7月の過去行5件が残っている (画像パスが Windows のまま。x_preflight が FAIL にする → `--archive-stale` で退避するかはユーザー判断)。
 
 ## 9. 未解決事項 (2026-12-05)
 
@@ -151,9 +154,13 @@ cd ~/dev/kinmyaku
 - [ ] ビルド後の out/ が 19,078 ファイル (Cloudflare Pages の上限 20,000 に近い)
 - [ ] `public/sitemap.xml` は sitemap 0〜7 を列挙しているが、`sitemap.ts` が作るのは 0〜4 (5〜7 は 404 の疑い)
 - [ ] en/es の辞書の二重管理のずれ (`src/dictionaries` と `public/locales`)。企業別掲示板を公開する前に同期と、privacy/terms への投稿条項が必要
+- [ ] **日本企業の 2025年レポート18件が台湾企業で上書きされている** (6861 キーエンス→睿生光電、6902 デンソー→GOGOLOOK、6645 オムロン、6753 シャープ、1802 大林組 など)。`public/data/reports/{code}_{year}.json` を日本と台湾 (generate_us_tw_companies.py) で共用しているため。2026-03-16 の台湾追加から。台湾側のファイル名を分ける修正が必要
 - [ ] R2 の旧 2026.json 617件の削除 / Search Console 再クロール / AdSense 再申請 (S0 T9)
 
 **Mac 環境**
-- [ ] 米国の SEC 生データ (`us_financial_analysis/edgar_data/`: companyfacts・company_tickers.json) が Mac に無い。米国企業を更新するときに SEC から取得する
-- [ ] 分割 PDF (`pdf_split/`・旧 E:/PDF/本番用PDF分割) が Mac に無い → extract_company_data.py (会社情報) は入力待ち
-- [ ] SSD バックアップの初回 (ops/backup_to_ssd.sh)。raw_tags の控えは今この Mac にしかない
+- [x] 米国の SEC 生データ (`us_financial_analysis/edgar_data/`) は 2026-12-06 に SSD から取込済み。ただし中身は 2026-03-07 時点 → 米国企業を更新するときは SEC から取り直す
+- [x] LLM レポート (`financial_analysis_system/Report本番用/`、3,631社・15,017件) を 2026-12-06 に SSD から取込済み
+- [x] 分割 PDF (`pdf_split/`・旧 E:/PDF/本番用PDF分割、2015〜2025年・3,862社・約217万ファイル) を 2026-12-06 に SSD から取込済み。extract_company_data.py は Mac で動作確認済み。分割は 2026-01 時点で止まっている (分割ツール `PDF_Getter/` は Windows 版のまま)
+- [x] X 投稿ツール (`StockFlow/x_auto_poster/`)・`PDF_Getter/`・Claude のスキル (`.claude/`) も 2026-12-06 に取込済み。**この Mac の手元が正本** (SSD にしか無い kinmyaku のファイルは0件を確認)
+- [ ] SSD バックアップの初回 (ops/backup_to_ssd.sh)。raw_tags の控えは今この Mac にしかない。**旧 Windows の SSD (NTFS) は Mac から書き込めない**ので、APFS (暗号化) の SSD が別に要る
+- [ ] Mac のフォルダ名は約4割が NFD (濁点が別の文字。xbrl_store 2,763社・pdf_xbrl 約12万件など)。Mac (APFS) では同じ名前として扱われ問題ないが、Linux の CI と R2 では別名になる。r2_sync.py は 2026-12-06 から NFC に揃えて上げる。フォルダ名から社名を取るツールを新しく書くときは `unicodedata.normalize("NFC", ...)` を通す

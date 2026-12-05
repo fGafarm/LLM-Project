@@ -186,9 +186,9 @@ flowchart LR
 | 月1回・復旧の後 | 有報の全量カバレッジ監査 | `financial_analysis_system/audit_yuho_coverage.py` (`ops/weekly_audit.sh --local`) | 現在 STALE 449件 (訂正有報の年度振り分けの疑い) |
 | 新規上場が増えたら | 業種マップ更新 | `StockFlow/scripts/update_industry_mapping.py` | JPX の data_j.xls と xlrd (requirements-tools.txt) が必要 |
 | 年1回 | 地価DB・設備の全量・用途地域 | `build_land_price_db.py`・`batch_extract_facilities.py` | Mac 対応済み。用途地域には pyshp・shapely (requirements-tools.txt) |
-| 不定期 | 役員・大株主などの会社情報 | `extract_company_data.py` → `integrate_company_data.py` | 入力の分割 PDF (`pdf_split/`) が Mac に無い。日次に入っていないので新規上場企業の分が増えない |
+| 不定期 | 役員・大株主などの会社情報 | `extract_company_data.py` → `integrate_company_data.py` | 入力の分割 PDF (`pdf_split/`、2015〜2025年の有報・3,862社・189GB) は 2026-12-06 に SSD から取込済み。分割は 2026-01 時点で止まっており (分割ツール `PDF_Getter/` は Windows 版のまま)、それ以降の有報と新規上場企業の分は増えない |
 | 不定期 | 米国企業の更新 | `companyfacts_to_xbrl_store.py` → `generate_us_tw_companies.py` | 先に SEC の生データを `us_financial_analysis/edgar_data/` へ (us_financial_analysis/README.md) |
-| 休止中 | LLM レポート文の生成 | `Run_integrated_v10_2.py`・`run_nikkei225_batch.py` | 再開するかは未決定 (元データ Report本番用 が Mac に無い) |
+| 休止中 | LLM レポート文の生成 | `Run_integrated_v10_2.py`・`run_nikkei225_batch.py` | 再開するかは未決定。入力 (分割 PDF・`Report本番用/`) は 2026-12-06 に取込済みだが、Ollama は Mac に未導入 |
 
 ---
 

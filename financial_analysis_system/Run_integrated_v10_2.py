@@ -2,7 +2,7 @@
 """
 【役割】LLM 業績レポート (PORTA) 生成の最新版。出力 porta102_*.json がサイトのレポート文の元
 【呼び出し元】run_nikkei225_batch.py
-【状態】休止中 (Ollama 前提。パスは 2026-12 にリポ相対化済み。入力の 分割PDF・Report本番用 は Mac に無い。旧版は archive/porta_llm_report/)。一覧: financial_analysis_system/README.md
+【状態】休止中 (Ollama 前提。パスは 2026-12 にリポ相対化済み。入力の 分割PDF・Report本番用 は 2026-12-06 に取込済み。Ollama は Mac に未導入。旧版は archive/porta_llm_report/)。一覧: financial_analysis_system/README.md
 
 PORTA v10.1 - 品質改善版 + 再開機能対応
 
@@ -158,7 +158,7 @@ class Config:
 
     # 2026-12: Windows の固定パス (E:/C:) を廃止。リポ相対 + 環境変数で上書き (daily_update と同じ規約)
     _REPO = Path(os.environ.get("PROJECT_ROOT") or Path(__file__).resolve().parent.parent)
-    SECTIONS_BASE = Path(os.environ.get("SPLIT_PDF_ROOT") or (_REPO / "pdf_split"))  # Yuho_splitter_v4の出力先 (旧 E:/PDF/本番用PDF分割。Mac には未配置)
+    SECTIONS_BASE = Path(os.environ.get("SPLIT_PDF_ROOT") or (_REPO / "pdf_split"))  # Yuho_splitter_v4の出力先 (旧 E:/PDF/本番用PDF分割。2026-12-06 に Mac へ取込済み)
     XBRL_BASE = Path(os.environ.get("PDF_ROOT") or (_REPO / "pdf_xbrl"))
     PROJECT_DIR = _REPO / "backend"
 

@@ -50,6 +50,11 @@ if [ "$(stat -f %d "$VOL")" = "$(stat -f %d /)" ]; then
   echo "$VOL は内蔵ディスク上のただのフォルダです (SSD がマウントされていない)。中止します" >&2
   exit 2
 fi
+if [ ! -w "$VOL" ]; then
+  echo "$VOL には書き込めません (macOS は NTFS の SSD を読み取り専用でしか扱えない。旧 Windows の SSD がこれ)。" >&2
+  echo "      バックアップ先には APFS (暗号化) か exFAT の SSD を使ってください" >&2
+  exit 2
+fi
 if ! diskutil info "$VOL" 2>/dev/null | grep -qE "(FileVault|Encrypted): +Yes"; then
   echo "注意: $VOL は暗号化されていません。API キー (backend/.env・backend/keys) も入ります。" >&2
   echo "      ディスクユーティリティで「APFS (暗号化)」にフォーマットした SSD を推奨します。" >&2
@@ -68,6 +73,10 @@ DIRS=(
   "tw_financial_analysis/raw_mops"            # 台湾 MOPS 生データ (再取得コスト大)
   "us_financial_analysis/us_xbrl_store"
   "us_financial_analysis/edgar_data"          # SEC の companyfacts・10-K 原本 (あれば)
+  "financial_analysis_system/Report本番用"    # LLM レポート (企業ページのレポート文の元。作り直すには Ollama で長時間)
+  "StockFlow/x_auto_poster"                   # X 投稿ツール一式と短信 PDF (ir_tanshin/)。git 管理外で他に控えが無い
+  "PDF_Getter"                                # 有報 PDF の章分割など (git 管理外)
+  ".claude"                                   # このプロジェクトのスキル (/daily-ops など。git 管理外)
 )
 FILES=(
   "backend/.env"                              # EDINET_API_KEY・Fudousan_API_KEY・SEC_CONTACT_EMAIL など

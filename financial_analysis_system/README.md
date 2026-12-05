@@ -39,7 +39,7 @@
 | `batch_extract_facilities.py` | 全上場企業の設備を一括抽出 (年1回) | Mac 対応済み |
 | `build_land_price_db.py` | 地価DB を作る (年1回) | Mac 対応済み。入力ファイル名と年度 (L01-24・L02-23) が固定 |
 | `extract_all_statements.py` | 財務三表の原本構造 → `{年}_statements.json` | Mac 対応済み。日次に入っておらず FY2026 は未生成 |
-| `extract_company_data.py` | 分割 PDF から役員・大株主・従業員・沿革を抽出 → `company_data/` | **入力待ち**: 分割 PDF (`pdf_split/`) が Mac に無い。pdfplumber が必要 |
+| `extract_company_data.py` | 分割 PDF から役員・大株主・従業員・沿革を抽出 → `company_data/` | Mac で動作確認済み (2026-12-06)。入力 `pdf_split/` は 2015〜2025年・3,862社 (2026-01 時点の分割。12月決算の2025年分などは無い)。pdfplumber が必要。Mac の pdfplumber (0.11) では旧出力と比べて大株主の名前の途中の空白が消え、自己株式の行が2行に割れることがある |
 | `extract_rental_real_estate.py` | 賃貸等不動産の注記 → `{年}_rental_real_estate.json` | Mac 対応済み |
 | `geocode_facilities.py` | 設備住所のジオコーディング → `land_price_data/geocode_cache.json` | Mac 対応済み |
 | `patch_comprehensive_tags.py` | raw_tags から B/S 内訳・CF 明細・株主構成など134項目を後付け | Mac 対応済み。再抽出のたびに134項目が消えるので、抽出本体への統合が必要 |
@@ -49,7 +49,7 @@
 
 | ファイル | 役割 | 状態 |
 |---|---|---|
-| `Run_integrated_v10_2.py` | LLM 業績レポート (PORTA) 生成の最新版。出力 `porta102_*.json` が、サイトの企業ページにあるレポート文 (約1,000社) の元 | Ollama 前提。パスはリポ相対化済み。入力の分割 PDF と `Report本番用/` が Mac に無い。再開するかは未決定 |
+| `Run_integrated_v10_2.py` | LLM 業績レポート (PORTA) 生成の最新版。出力 `porta102_*.json` が、サイトの企業ページにあるレポート文 (約1,000社) の元 | Ollama 前提。パスはリポ相対化済み。入力の分割 PDF と `Report本番用/` は 2026-12-06 に取込済みだが、Ollama は Mac に未導入。再開するかは未決定 |
 | `run_nikkei225_batch.py` | 日経225社分を一括生成 (上を呼ぶ) | 同上 |
 | `nikkei225_codes.txt`・`xbrl_tags_cache.json` | 上の2本が使うデータ | 同上 |
 

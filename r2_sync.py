@@ -26,6 +26,7 @@ import math
 import os
 import sys
 import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -74,6 +75,17 @@ def upload_file(client, bucket: str, local_path: Path, key: str):
 def download_file(client, bucket: str, key: str, local_path: Path):
     local_path.parent.mkdir(parents=True, exist_ok=True)
     client.download_file(bucket, key, str(local_path))
+
+
+def remote_key(fp: Path, base: Path) -> str:
+    """R2 上の名前 (tar 内の名前も同じ)。Unicode は NFC に揃える。
+
+    Mac (APFS) では社名フォルダが NFD (濁点・半濁点が別の文字) で保存されていることがある
+    (2026-12 時点で xbrl_store の約2,800社)。APFS は NFC と NFD を同じ名前として扱うので手元では
+    問題にならないが、Linux (GitHub Actions) と R2 は別の名前として扱う。そのまま上げると CI 側で
+    同じ会社のフォルダが2つに割れ、`{code}_*` で探す処理がどちらを読むか決まらなくなる。
+    """
+    return unicodedata.normalize("NFC", fp.relative_to(base).as_posix())
 
 
 def file_md5(path: Path) -> str:
@@ -132,8 +144,7 @@ def cmd_upload_all(args):
 
         tasks = []
         for fp in files:
-            key = fp.relative_to(base).as_posix()
-            tasks.append((fp, key))
+            tasks.append((fp, remote_key(fp, base)))
 
         with ThreadPoolExecutor(max_workers=args.workers) as ex:
             futs = [ex.submit(upload_file, client, bucket, fp, k) for fp, k in tasks]
@@ -163,7 +174,7 @@ def cmd_upload_changed(args):
         changed = [p for p in local_root.rglob("*") if p.is_file() and p.stat().st_mtime >= cutoff]
         print(f"  {prefix}: {len(changed)} changed in last {args.since}s")
 
-        tasks = [(fp, fp.relative_to(base).as_posix()) for fp in changed]
+        tasks = [(fp, remote_key(fp, base)) for fp in changed]
         with ThreadPoolExecutor(max_workers=args.workers) as ex:
             futs = [ex.submit(upload_file, client, bucket, fp, k) for fp, k in tasks]
             for f in as_completed(futs):
@@ -222,6 +233,13 @@ def cmd_snapshot_upload(args):
     bucket = get_bucket()
     base = Path(args.base or ".")
     files = _snapshot_members(base, args.paths, args.exclude)
+    # tar 内の名前は NFC に揃える (remote_key 参照)。揃えると同名になる2ファイルがあれば上げない
+    arcnames: dict[str, Path] = {}
+    for fp in files:
+        arc = remote_key(fp, base)
+        if arc in arcnames:
+            raise SystemExit(f"REFUSED: NFC に揃えると同じ名前になるファイルが2つある: {arcnames[arc]} / {fp}")
+        arcnames[arc] = fp
     manifest = {
         "name": args.name,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -243,8 +261,8 @@ def cmd_snapshot_upload(args):
     with tempfile.TemporaryDirectory() as td:
         tar_path = Path(td) / "snapshot.tar.gz"
         with tarfile.open(tar_path, "w:gz", compresslevel=6) as tar:
-            for fp in files:
-                tar.add(fp, arcname=fp.relative_to(base).as_posix())
+            for arc, fp in arcnames.items():
+                tar.add(fp, arcname=arc)
         manifest["archive_bytes"] = tar_path.stat().st_size
         print(f"  compressed: {manifest['archive_bytes'] / 1e6:.0f} MB")
 
