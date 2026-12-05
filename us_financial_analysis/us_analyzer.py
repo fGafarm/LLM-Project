@@ -1,4 +1,8 @@
 """
+【役割】米国 10-K の LLM レポート生成 (Ollama)
+【呼び出し元】手動
+【状態】休止中 (数値検算がスタブで confidence が水増しされる)。一覧: us_financial_analysis/README.md
+
 US Financial Analysis System - Main Analyzer
 日本版 Run_integrated_v10_2.py のUS版。
 

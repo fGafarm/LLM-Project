@@ -1,4 +1,8 @@
-"""50社バッチ品質検証スクリプト"""
+"""【役割】company_data (役員・大株主・沿革等) の品質検査
+【呼び出し元】手動
+【状態】手動ツール。一覧: financial_analysis_system/README.md
+
+50社バッチ品質検証スクリプト"""
 import json
 import re
 from pathlib import Path

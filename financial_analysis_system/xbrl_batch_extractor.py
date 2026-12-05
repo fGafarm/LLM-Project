@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """
+【役割】有報・半期 XBRL ZIP → xbrl_store ({年}.json / {年}_Q2.json / *_raw_tags.json) の抽出本体
+【呼び出し元】daily_update.py Step 2b (subprocess) / 手動の再抽出 `--scan-folder pdf_xbrl --output financial_analysis_system/xbrl_store`
+【状態】稼働中。一覧: financial_analysis_system/README.md
+
 XBRL Batch Extractor v1.1 - 拡張版（全主要財務データ対応）
 
 【取得データ一覧】
@@ -1120,7 +1124,7 @@ INVENTORY_COMPONENT_TAGS = [
 
 def sum_inventory_components(raw_tags: Dict[str, Any]) -> Optional[float]:
     """raw_tagsから棚卸資産の構成タグ (B/S Instantコンテキスト) を合算する。1つも無ければ None。
-    migrate_inventories_ordinary.py と共用 (extractorと修復スクリプトの挙動一致を保証)。
+    archive/migrations_2026/migrate_inventories_ordinary.py と共用 (extractorと修復スクリプトの挙動一致を保証)。
     ⚠️ Prior*Instant は除外必須: 四半期報告書は instant_patterns に CurrentQuarterInstant が無く
     フォールバック経路で前期末残高 (Prior1YearInstant) が raw_tags に残ることがある
     (2721 2021_Q1 の RealEstateForSale で実測)。"""

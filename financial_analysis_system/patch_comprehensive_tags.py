@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """
+【役割】raw_tags から B/S内訳・CF明細・株主構成など134項目を store に後付けする
+【呼び出し元】手動 (日次に未組込)
+【状態】要Mac対応。再抽出のたびに134項目が消える → 抽出本体への統合が必要。一覧: financial_analysis_system/README.md
+
 包括的XBRLタグパッチ: 全企業のraw_tagsから全バリエーションを使って
 xbrl_storeを最大限に充実させる。
 Net値を優先、Gross値をフォールバックとして使用。

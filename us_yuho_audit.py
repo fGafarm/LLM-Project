@@ -1,7 +1,11 @@
 """
+【役割】米国: SEC提出一覧 vs us_xbrl_store の取込漏れ監査
+【呼び出し元】手動
+【状態】手動ツール (CI外)。一覧: README.md / 全体図: ARCHITECTURE.md
+
 US Yuho Audit — SEC submissions API vs us_xbrl_store の expected-vs-actual 監査.
 
-日本の yuho_audit.py の米国版 (EXPANSION_BLUEPRINT §2)。
+日本の yuho_audit.py の米国版 (docs/plans/EXPANSION_BLUEPRINT.md §2)。
 「SECに10-KがN件提出されている → storeに{FY}.jsonがある → revenueが入っている」を突合し、
 US側パイプラインのサイレント欠落を named で検知する。
 

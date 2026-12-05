@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """
+【役割】LLM 業績レポート (PORTA) 生成の最新版。出力 porta102_*.json がサイトのレポート文の元
+【呼び出し元】run_nikkei225_batch.py
+【状態】休止中 (Windows・Ollama 前提。入力の Report本番用 は Mac に無い。旧版は archive/porta_llm_report/)。一覧: financial_analysis_system/README.md
+
 PORTA v10.1 - 品質改善版 + 再開機能対応
 
 ===============================================================================

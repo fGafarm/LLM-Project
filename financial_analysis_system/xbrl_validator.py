@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """
+【役割】抽出直後の三表検算・自動修正・タグ学習 (xbrl_store/learned_tags.json)
+【呼び出し元】xbrl_batch_extractor.py から import
+【状態】稼働中。一覧: financial_analysis_system/README.md
+
 XBRL Financial Statement Validator v1.0
 
 財務諸表の整合性検証と新タグ学習機能

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """
+【役割】分割PDFから従業員・大株主・役員・沿革を抽出 → company_data/
+【呼び出し元】手動
+【状態】要Mac対応 (E: パス固定)。一覧: financial_analysis_system/README.md
+
 Company Data Extractor - Split PDF → Structured JSON
 有価証券報告書の分割PDFから企業情報を構造化抽出する
 

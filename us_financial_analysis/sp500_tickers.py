@@ -1,4 +1,8 @@
 """
+【役割】S&P500 銘柄リスト (sp500.txt) を作る
+【呼び出し元】手動
+【状態】手動ツール。一覧: us_financial_analysis/README.md
+
 S&P 500 ticker list generator.
 Wikipedia から最新の S&P 500 構成銘柄を取得して tickers ファイルに保存する。
 

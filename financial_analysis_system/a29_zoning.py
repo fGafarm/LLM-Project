@@ -1,4 +1,8 @@
 """
+【役割】用途地域 (国土数値情報 A29) の検索インデックス
+【呼び出し元】calculate_hidden_assets.py の全量再計算 (main) から import
+【状態】手動ツール。要Mac対応: Windows パス固定のため、Mac では用途地域の補正がエラーなしで外れる。一覧: financial_analysis_system/README.md
+
 A29 用途地域 (zoning) シェイプファイルからポリゴン全件をロードし、
 STRtree で緯度経度→用途地域コード のルックアップを提供する。
 

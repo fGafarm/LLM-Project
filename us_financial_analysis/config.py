@@ -1,4 +1,8 @@
 """
+【役割】米国パイプラインの共通設定 (SEC の User-Agent・データ置き場)
+【呼び出し元】us_analyzer / edgar_10k_downloader / companyfacts_to_xbrl_store / us_yuho_audit
+【状態】要修正: 連絡先メールの直書き・E: パス。一覧: us_financial_analysis/README.md
+
 US Financial Analysis System - Configuration
 """
 from pathlib import Path

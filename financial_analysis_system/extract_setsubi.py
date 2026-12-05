@@ -1,4 +1,8 @@
 """
+【役割】有報「主要な設備の状況」の表 → fixed_assets_store/{code}_{name}/{年}_facilities.json
+【呼び出し元】daily_update.py Step 3 (import) / batch_extract_facilities.py
+【状態】稼働中。一覧: financial_analysis_system/README.md
+
 有価証券報告書「主要な設備の状況」抽出モジュール
 
 EDINET ZIP内の `0103010_honbun_*.htm` から提出会社・国内子会社・在外子会社の

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """
+【役割】財務三表の原本構造 → {年}_statements.json (サイトの「財務三表」タブの元)
+【呼び出し元】手動 (日次に未組込)
+【状態】要Mac対応 (E: パス固定)。FY2026 分は未生成。一覧: financial_analysis_system/README.md
+
 XBRL財務三表の原本構造を抽出するスクリプト
 
 各企業のXBRL ZIPファイルから:

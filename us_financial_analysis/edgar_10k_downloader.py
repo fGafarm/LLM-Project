@@ -1,4 +1,8 @@
 """
+【役割】10-K 原本のダウンロード
+【呼び出し元】手動
+【状態】要Mac対応 (config の E: パス)。一覧: us_financial_analysis/README.md
+
 SEC EDGAR 10-K Filing Downloader
 
 10-K (Annual Report) の本文をダウンロードする。

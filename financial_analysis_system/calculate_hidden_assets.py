@@ -1,4 +1,8 @@
 """
+【役割】含み資産の推計 (設備の簿価 × 地価DB) → {年}_hidden_assets.json
+【呼び出し元】daily_update.py Step 4 (import) / 手動の全量再計算 (main)
+【状態】稼働中 (日次は kNN・用途地域なしの簡易計算)。一覧: financial_analysis_system/README.md
+
 fixed_assets_store の各社 facilities.json と land_price_by_city.json を突合し、
 土地の簿価 vs 推定時価の差額（含み益）を算出する。
 

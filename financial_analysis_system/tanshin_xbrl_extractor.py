@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""TDnet 決算短信 (Summary iXBRL) パーサー.
+"""【役割】TDnet 決算短信 (Summary iXBRL) → xbrl_store
+【呼び出し元】daily_update.py Step T2 (import)
+【状態】稼働中。一覧: financial_analysis_system/README.md
+
+TDnet 決算短信 (Summary iXBRL) パーサー.
 
 EDINET XBRL より早く出る決算短信を Web に反映するため、
 TDnet の Summary iXBRL から主要財務データを抽出して xbrl_store に書き込む。

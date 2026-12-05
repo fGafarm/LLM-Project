@@ -1,4 +1,8 @@
 """
+【役割】Cloudflare R2 との入出力 (日次入力 snapshot の往復・ZIP/raw_tags の個別アーカイブ)
+【呼び出し元】daily-update.yml の Download/Upload ステップ / Mac からの初回 snapshot-upload
+【状態】稼働中。一覧: README.md / 全体図: ARCHITECTURE.md
+
 Cloudflare R2 sync helper.
 
 R2 は S3 互換なので boto3 を使う。

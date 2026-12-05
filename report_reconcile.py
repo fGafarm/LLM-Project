@@ -1,4 +1,8 @@
 """
+【役割】サイト表示の売上 vs store の突合監査 (LLMレポートの数値ずれ検出)
+【呼び出し元】手動
+【状態】手動ツール。一覧: README.md / 全体図: ARCHITECTURE.md
+
 Report Reconcile — 表示層 (frontend reports行のKPI) vs 正史store の売上検算監査.
 
 背景 (OPS.md §9): 汚染期間 (2026-05-08〜07-06) に生成されたAIレポート/年度行は、

@@ -1,4 +1,8 @@
 """
+【役割】US-GAAP タグ → 内部項目名の対応表
+【呼び出し元】companyfacts_to_xbrl_store.py
+【状態】手動ツール。一覧: us_financial_analysis/README.md
+
 US-GAAP tag → internal field name mapping.
 
 Maps SEC EDGAR companyfacts US-GAAP tags to the same field names

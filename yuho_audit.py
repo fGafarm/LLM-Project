@@ -1,4 +1,8 @@
 """
+【役割】有報・半期の取込漏れ監査 (EDINET提出一覧 vs ZIP原本 vs store の3層突合)
+【呼び出し元】daily_update.py Step 8b / daily-update.yml 末尾 (--strict) / 手動
+【状態】稼働中。一覧: README.md / 全体図: ARCHITECTURE.md
+
 Yuho Audit — EDINET 提出一覧 vs pdf_xbrl ZIP vs xbrl_store の3層突合監査.
 
 POSTMORTEM_2026-07-05 §4 P0 の実装 (tanshin_audit.py の有報版)。

@@ -1,4 +1,8 @@
 """
+【役割】パイプライン全体の健康診断 (朝の1コマンド)
+【呼び出し元】手動
+【状態】手動ツール。Windows・ローカル実行前提の判定が残り、Actions 運用では誤った CRIT が出る。一覧: README.md / 全体図: ARCHITECTURE.md
+
 Health Check — kinmyakucode パイプライン全体の健全性を1コマンドで診断する朝のダッシュボード.
 
 POSTMORTEM_2026-07-05 §4 P0-2 (日次ヘルスレポート) の実装。

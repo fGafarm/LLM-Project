@@ -1,4 +1,8 @@
 """
+【役割】決算短信の取込漏れ監査 (TDnet一覧 vs store)
+【呼び出し元】daily_update.py Step 8
+【状態】稼働中 (判定(b)が緩く取込漏れを見逃しうる)。一覧: README.md / 全体図: ARCHITECTURE.md
+
 Tanshin Audit — TDnet 決算短信 vs xbrl_store の日次差分監査.
 
 毎日 daily_update の最後に走らせて、

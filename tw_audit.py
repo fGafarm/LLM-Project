@@ -1,7 +1,11 @@
 """
+【役割】台湾: TWSEマスタ vs tw_xbrl_store の取込漏れ監査
+【呼び出し元】手動
+【状態】手動ツール (CI外・台湾は公開停止中)。一覧: README.md / 全体図: ARCHITECTURE.md
+
 TW Audit — TWSE上場マスタ vs tw_xbrl_store の expected-vs-actual 監査 + 機械検算.
 
-日本の yuho_audit / 米国の us_yuho_audit と同型 (EXPANSION_BLUEPRINT §1)。
+日本の yuho_audit / 米国の us_yuho_audit と同型 (docs/plans/EXPANSION_BLUEPRINT.md §1)。
 台湾特有の最重要ゲート: OpenAPIの「最新四半期」が年度ファイルとして混入する事故
 (quarter≠4 の {year}.json = JPの半期→年度混入 S0 T4 と同型) を INTERIM_AS_ANNUAL で検知。
 

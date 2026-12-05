@@ -1,4 +1,8 @@
 """
+【役割】日次パイプラインの本体。EDINET(有報・半期)とTDnet(短信)を取得 → xbrl_store → サイト用JSON → 監査まで一括実行
+【呼び出し元】.github/workflows/daily-update.yml (毎朝06:00 JST) / 手動 `--days N --no-push`
+【状態】稼働中。既知の不具合: EDINET対象0件の日は短信(Step T/T2)まで飛ばす。一覧: README.md / 全体図: ARCHITECTURE.md
+
 Daily EDINET + TDnet → Extract → Hidden Assets → Frontend → Deploy パイプライン
 
 毎日:

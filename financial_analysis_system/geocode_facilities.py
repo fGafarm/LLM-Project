@@ -1,4 +1,8 @@
 """
+【役割】設備住所のジオコーディング → land_price_data/geocode_cache.json
+【呼び出し元】手動
+【状態】要Mac対応 (C: パス固定)。一覧: financial_analysis_system/README.md
+
 fixed_assets_store の全社設備住所を Nominatim でジオコーディングし、
 緯度経度キャッシュを `geocode_cache.json` に保存する。
 

@@ -1,4 +1,8 @@
 """
+【役割】全上場企業の設備を一括抽出 (年1回の全量更新)
+【呼び出し元】手動
+【状態】手動ツール。要Mac対応 (C:/E: パス固定)。一覧: financial_analysis_system/README.md
+
 全上場企業の有価証券報告書から「主要な設備の状況」を一括抽出。
 
 入力: E:/PDF/PDF+XBRL/{year}/有報/{code}_{name}_{date}_有報_{docID}.zip

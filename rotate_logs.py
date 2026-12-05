@@ -1,4 +1,8 @@
 """
+【役割】logs/ のローテーションと EDINET キャッシュのスリム化
+【呼び出し元】手動 (旧: archive/windows/weekly_audit.bat)
+【状態】手動ツール。注意: SLIM_KEYS に periodStart が無く、--apply は半期の年度判定用キャッシュを壊す (修正まで --apply 禁止)。一覧: README.md / 全体図: ARCHITECTURE.md
+
 Rotate Logs — logs/ ディレクトリのローテーション (OPS.md §7).
 
 ポリシー (削除はしない。すべて gzip 圧縮して logs/archive/ へ移動 = 可逆):

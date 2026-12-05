@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""S0 T4: 半期報告書由来のデータが年度ファイル {year}.json として混入した企業を検出・修復する.
+"""【役割】半期の値が年度ファイルに混入した企業を検出・改名。結果JSONは generate_all_companies がブロックリストとして読む
+【呼び出し元】手動 (抽出ロジック変更後)
+【状態】手動ツール。注意: 既定の store パスが誤り → 必ず `--store financial_analysis_system/xbrl_store` を付ける。一覧: financial_analysis_system/README.md
+
+S0 T4: 半期報告書由来のデータが年度ファイル {year}.json として混入した企業を検出・修復する.
 
 原因: 2026-05 の back-fill で、半期報告書 (XBRLコンテキストが InterimDuration) の ZIP が
 年度ドキュメントとして抽出され {year}.json に書かれた (例: 1377 サカタのタネ 2026.json、

@@ -1,4 +1,8 @@
 """
+【役割】地価DB (land_price_by_city.json / land_price_points.json) を作る (年1回)
+【呼び出し元】手動
+【状態】手動ツール。要Mac対応 (C: パス固定)。一覧: financial_analysis_system/README.md
+
 国土数値情報 L01 地価公示データ + L02 都道府県地価調査データを市区町村別に集計し、
 land_price_by_city.json を生成。
 

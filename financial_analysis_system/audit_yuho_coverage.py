@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""有報の全数カバレッジ監査 (POSTMORTEM P0対策・tanshin_audit の有報版).
+"""【役割】有報の全量カバレッジ監査 (手元の全ZIP vs store、年単位)
+【呼び出し元】手動 (月1回・復旧後)
+【状態】手動ツール。一覧: financial_analysis_system/README.md
+
+有報の全数カバレッジ監査 (POSTMORTEM P0対策・tanshin_audit の有報版).
 
 「ダウンロード済みの有報ZIP 全件」対「正史storeの年度ファイル」を企業コード×docIDで突合し、
 取り込み漏れ・古いまま・中身欠損を named で全件報告する。

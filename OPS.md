@@ -1,7 +1,12 @@
 # OPS.md — kinmyakucode 運用ルールブック (単一情報源)
 
-> 最終更新: 2026-07-06 / 事故教訓の原典: `StockFlow/POSTMORTEM_2026-07-05.md` + `RECOVERY_2026-07-06.md`
-> 迷ったらまず `python health_check.py`。Claude Code なら `/daily-ops`。スキル索引: `.claude/skills/README.md`
+> ⚠️ **2026-12-05 注記 (Mac 移行・ファイル整理後)**: この文書は Windows 時代 (2026-07) の運用を前提にしています。
+> §1 (Task Scheduler)・§2 の PowerShell・§5 の E: マウント・§8 のスキル/ヘッドレス実行は **Mac では使えません**。
+> 現在の構成は [ARCHITECTURE.md](ARCHITECTURE.md)、日次自動更新の設定は [DAILY_UPDATE_CLOUD_SETUP.md](DAILY_UPDATE_CLOUD_SETUP.md) を正とします。
+> §3 の監査一覧・§5 の再抽出手順・§6 の秘密情報ルールは今も有効です。Mac 版への全面改訂は未着手。
+
+> 最終更新: 2026-07-06 / 事故教訓の原典: `StockFlow/POSTMORTEM_2026-07-05.md` + `docs/history/RECOVERY_2026-07-06.md`
+> 迷ったらまず `python health_check.py`。Claude Code なら `/daily-ops`。スキル索引: `.claude/skills/README.md` (※ Mac には未移行)
 
 ---
 
@@ -74,7 +79,7 @@ python health_check.py --audit  # 週1回はこちら (EDINET/TDnet突合まで�
 同一docID抽出済み→skip / 壊れJSON・tanshin由来→再抽出 / 新しいdocID (訂正版)→再抽出 /
 古いZIPが新しいstoreを上書きしない (ダウングレード防止)。半期ZIPの判定対象は `{year}_Q2.json`。
 また年度モードは `半期/` フォルダもスキャンし、Interim-onlyガードが `{year}_Q2.json` へ振り替える
-(2026-07-03 の 5942/9872 取込漏れの根治)。週次は `weekly_audit.bat` (health_check --full +
+(2026-07-03 の 5942/9872 取込漏れの根治)。週次は `archive/windows/weekly_audit.bat` (Windows専用・停止中。health_check --full +
 yuho_audit 14日 + 全量カバレッジ) — 登録コマンドはファイル冒頭コメント参照。
 
 ## 4. push手順 (チェックリスト)
@@ -115,12 +120,13 @@ Claude Code なら `/recover-pipeline` がこの手順を対話で実行する (
 
 ## 7. ファイル衛生ルール
 
-- **単発調査スクリプト** (check_/analyze_/debug_/compare_): 今後は `financial_analysis_system/tools/oneoff/` に作る。役目が済んだら削除
+- **単発調査スクリプト** (check_/analyze_/debug_/compare_): 役目が済んだら `archive/` の該当カテゴリへ移す (archive/README.md)
 - **恒久ツール**に昇格したら: docstringに「使い方 + 終了コード」を書き、本表 (§3) に登録
-- 既存の root 直下75本の整理は保留中 (移動は import 破壊リスクがあるため一括では行わない)
+- 2026-12-05 に一括整理済み: 旧版・単発・Windows専用の約160ファイルを `archive/` (StockFlow 側は `StockFlow/archive/`) へ移動。
+  残したファイルの役割は各フォルダの README.md と、各ファイル冒頭の【役割】【呼び出し元】【状態】を参照
 - `nul` という名のファイルはリダイレクトミスの残骸: `Remove-Item '\\?\C:\...\nul' -Force` で削除
 - 出力系 (`output_v*`, `company_data/`, `rag_db/`, `*.log`) は gitignore 済み — git status に出たら .gitignore に追記
-- **ログ保持ポリシー**: `python rotate_logs.py --apply` (weekly_audit.bat に組込済み)。
+- **ログ保持ポリシー**: `python rotate_logs.py --apply` (旧 weekly_audit.bat に組込。⚠️ periodStart を消すバグが直るまで --apply 禁止)。
   daily_update 60日 / recovery系 90日 を超えたら gzip で `logs/archive/` へ移動 (削除はしない)。
   scheduler.log は5MB超で退避。EDINETキャッシュは最小フィールド形式+90日剪定 (yuho_audit側)
 
@@ -133,9 +139,9 @@ Claude Code なら `/recover-pipeline` がこの手順を対話で実行する (
 - `/adsense-recheck` — T9再申請前の全DoD検証 (機械検証+本番目視+人間手順)
 
 **ヘッドレス自動実行 (課金が発生するため有効化は手動判断):**
-- `ops_auto_diag.ps1` — 2段構え自動診断 (全緑ならClaude起動なし=API費ゼロ、異常時のみ
+- `archive/windows/ops_auto_diag.ps1` (Windows専用・停止中) — 2段構え自動診断 (全緑ならClaude起動なし=API費ゼロ、異常時のみ
   読み取り専用で診断を logs\ops_advice.md に書く)。登録コマンドはファイル冒頭コメント参照
-- `weekly_audit.bat` — 週次ディープ監査 (日曜09:00推奨)。同上
+- `archive/windows/weekly_audit.bat` (Windows専用・停止中) — 週次ディープ監査。同上
 - **push・タスク有効化・外部投稿を伴う操作は自動化しない** (人間の承認ゲートを残す)
 
 **X運用 (2026-07-11 体制化 — `/x-daily` スキルが正式フロー):**
@@ -199,10 +205,11 @@ Claude Code なら `/recover-pipeline` がこの手順を対話で実行する (
 - [ ] integrated_analyzer.py の742行未コミット → **調査済み・COMMIT_AS_IS 推奨** (2026-01の「XBRL vs PDF
   クロス検証」実験 = 検証層テーゼの原型。本番経路は一切importしておらず実害なし。
   **必ず pipeline_numeric/sheets_reader.py + numeric_comparator.py と3ファイルセットでcommit**、WIP明記)
+  → 2026-12-05: 3ファイルセットのまま `archive/raptor_experiment/` へ移動済み
 - [x] 9872 の半期タグ薄 → 根治 (単体のみ提出者は NonConsolidated コンテキストへフォールバックする改修、
   rev=297.4億で正史store更新済み。5942等の連結企業は不変を隔離テストで確認)
-- [ ] 一時スクリプト整理 → 全数分類完了: `financial_analysis_system/SCRIPTS_INVENTORY.md`
-  (CORE16/TOOL16/ONEOFF43 + import hazards)。移動実行はユーザー承認後
+- [x] 一時スクリプト整理 → **2026-12-05 実施**。旧台帳は `docs/history/SCRIPTS_INVENTORY_2026-07-06.md`
+  (CORE 判定に誤りあり)。現行の一覧は各フォルダの README.md
 - [ ] **過去年度の単体のみ全欠損の回収** (レビューで発見): store 58,511ファイル中コア全欠損7,401件、
   うち「他年度は取れているのに特定年度だけ全欠損」約499社 (例: 2130メンバーズ2025、1848富士PS 2021)。
   単体フォールバック実装済みの現コードで対象年度を再抽出すれば回収可能 (新規5942/9872方式)

@@ -1,4 +1,8 @@
 """
+【役割】SEC companyfacts → us_xbrl_store
+【呼び出し元】手動
+【状態】手動ツール (TARGET_YEARS が 2025 まで)。一覧: us_financial_analysis/README.md
+
 companyfacts → us_xbrl_store 変換スクリプト
 
 SEC EDGAR companyfacts (1ファイル/CIK, 全年度混在) を

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""日経225全社バッチ実行 - v10.5"""
+"""【役割】日経225社の LLM レポートを一括生成 (Run_integrated_v10_2 を呼ぶ)
+【呼び出し元】手動
+【状態】休止中 (Windows・Ollama 前提。再開するかは未決定)。一覧: financial_analysis_system/README.md
+
+日経225全社バッチ実行 - v10.5"""
 import sys
 import os
 import time

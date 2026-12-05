@@ -1,0 +1,60 @@
+# LLM-Project — 金脈コード (kinmyakucode.com) のデータ生成リポジトリ
+
+日本の上場企業の決算データ (EDINET の有報・半期、TDnet の決算短信) を毎朝取得して検算し、
+サイト [kinmyakucode.com](https://kinmyakucode.com) 用の JSON に変換するパイプラインです。
+
+- **全体の関係図 → [ARCHITECTURE.md](ARCHITECTURE.md)** (最初にここを読む)
+- 毎朝の自動更新 (GitHub Actions + Cloudflare R2) の設定 → [DAILY_UPDATE_CLOUD_SETUP.md](DAILY_UPDATE_CLOUD_SETUP.md)
+- 運用ルールブック (Windows 時代の記述を含む) → [OPS.md](OPS.md)
+
+サイト本体は別リポ **kinmyakucode** (private) で、このリポの `StockFlow/` に clone して使います (このリポの git には入りません)。
+
+---
+
+## フォルダの地図
+
+| パス | 役割 | git |
+|---|---|---|
+| `daily_update.py` | **日次パイプラインの本体** (EDINET・TDnet → store → サイト用 JSON → 監査) | ○ |
+| `yuho_audit.py` / `tanshin_audit.py` | 取込漏れ監査 (有報・半期 / 決算短信)。日次で自動実行 | ○ |
+| `r2_sync.py` | Cloudflare R2 との入出力 (snapshot の往復) | ○ |
+| `health_check.py` | 健康診断 (手動・Windows 前提の判定が残る) | ○ |
+| `rotate_logs.py` / `report_reconcile.py` | ログ整理 / 表示と store の売上突合 (手動) | ○ |
+| `us_yuho_audit.py` / `tw_audit.py` | 米国・台湾の取込漏れ監査 (手動) | ○ |
+| `requirements-daily.txt` | CI (日次) で入れる Python パッケージ | ○ |
+| `.github/workflows/daily-update.yml` | 毎朝 06:00 JST の自動更新 | ○ |
+| [`financial_analysis_system/`](financial_analysis_system/README.md) | XBRL 抽出・検算・含み資産などの処理群と、正本データ `xbrl_store/` | コードのみ ○ |
+| [`us_financial_analysis/`](us_financial_analysis/README.md) | 米国企業 (SEC) の取得・変換 (手動) | コードのみ ○ |
+| [`tw_financial_analysis/`](tw_financial_analysis/README.md) | 台湾企業 (TWSE) の取得 (休止中) | コードのみ ○ |
+| `StockFlow/` | サイト本体 (別リポ kinmyakucode) | × (別リポ) |
+| `pdf_xbrl/` | EDINET・TDnet の ZIP 原本 (約72GB) | × |
+| `fixed_assets_store/` | 設備・含み資産のデータ | × |
+| `land_price_data/` | 地価DB・用途地域などの原本 | × |
+| `backend/` | **秘密情報だけを置く場所** (`.env`・`keys/`)。中身は絶対にコミットしない | × |
+| `logs/` | 実行ログ・監査結果・棚卸しレポート | × |
+| [`docs/`](docs/) | 作業記録 (`history/`) と計画書 (`plans/`) | ○ |
+| [`archive/`](archive/README.md) | 役目を終えた旧版・単発・Windows 専用のファイル (実行しない) | ○ |
+
+## 各ファイルの役割の調べ方
+
+1. 各 `.py` の冒頭に **【役割】【呼び出し元】【状態】** があります。VS Code ならファイルを開くかホバーで見えます。
+2. フォルダごとの一覧は、そのフォルダの `README.md` にあります。
+3. 「状態」の意味:
+   - **稼働中** … 毎朝の自動更新 (CI) で動いている
+   - **手動ツール** … 必要なときに人が実行する
+   - **要Mac対応** … Windows のパス (C:/ E:/) が書かれたままで、Mac では動かない
+   - **休止中 / 停止中** … 今は動かしていない (再開するかは未決定のものを含む)
+
+## よく使うコマンド (Mac)
+
+```bash
+cd ~/dev/kinmyaku
+.venv/bin/python daily_update.py --days 2 --no-push   # 手元で日次処理 (commit/push しない)
+.venv/bin/python yuho_audit.py --days 7               # 有報・半期の取込漏れを確認
+gh run list -R fGafarm/LLM-Project -L 5                # 自動更新の結果を確認
+```
+
+## 秘密情報のルール
+
+- 置き場所は `backend/.env` と `backend/keys/` だけ (どちらも gitignore 済み)。CI は GitHub Secrets を使う。
+- このリポは **public** です。メールアドレス・個人のパス・API キーをコードやログに書かないこと。

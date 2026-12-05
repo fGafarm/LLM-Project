@@ -1,4 +1,8 @@
 """
+【役割】10-K を Item ごとに分割するライブラリ
+【呼び出し元】us_analyzer.py
+【状態】手動ツール。一覧: us_financial_analysis/README.md
+
 10-K Section Splitter
 
 SEC 10-K filing テキストを Item 境界で分割する。

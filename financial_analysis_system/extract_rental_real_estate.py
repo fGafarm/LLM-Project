@@ -1,4 +1,8 @@
 """
+【役割】有報「賃貸等不動産」注記 → {年}_rental_real_estate.json (含み資産の補助)
+【呼び出し元】手動
+【状態】要Mac対応 (C: パス固定)。一覧: financial_analysis_system/README.md
+
 有報の「賃貸等不動産関係」注記から、簿価・時価・含み益を抽出する。
 
 XBRL タグ: NotesRealEstateForLeaseEtcConsolidatedFinancialStatementsTextBlock
