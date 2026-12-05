@@ -93,7 +93,10 @@ def fetch_document_list(date_str: str, api_key: str, offline: bool) -> list[dict
     cache_file = CACHE_DIR / f"{date_str}.json"
     if cache_file.exists():
         try:
-            return json.loads(cache_file.read_text(encoding="utf-8"))
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            # 2026-12 以前のキャッシュは periodStart を持たず半期の年度を誤判定する → 再取得
+            if all("periodStart" in r for r in cached if r.get("docTypeCode") in ("160", "170")):
+                return cached
         except (json.JSONDecodeError, OSError):
             pass  # 壊れたキャッシュは再取得
     if offline:
@@ -121,10 +124,23 @@ def fetch_document_list(date_str: str, api_key: str, offline: bool) -> list[dict
     # 当日分は提出が続いている可能性があるためキャッシュしない (翌日以降に確定キャッシュ)。
     # キャッシュは対象docTypeの最小フィールドのみ (肥大防止)
     if date_str < datetime.now().strftime("%Y-%m-%d"):
-        slim = [{k: r.get(k) for k in ("docID", "secCode", "docTypeCode", "periodEnd", "filerName")}
+        slim = [{k: r.get(k) for k in ("docID", "secCode", "docTypeCode", "periodStart", "periodEnd", "filerName")}
                 for r in results if r.get("docTypeCode") in DOC_TYPES_TARGET]
         cache_file.write_text(json.dumps(slim, ensure_ascii=False), encoding="utf-8")
     return results
+
+
+def fiscal_year_end_for_half(period_start: str | None, period_end: str | None = None) -> str | None:
+    """半期報告書の会計年度末 = 期首+1年-1日 (periodEnd は使わない)。
+    EDINET一覧の periodEnd は版により「半期末」と「年度末」が揺れる (2026-12 事故, 155件)。
+    変則決算 (例: 2026-04-01〜2026-12-31 の9か月決算。2871/263A/6890 で実在) でも periodEnd を
+    採用してはいけない: store は年で区切るため {2026}_Q2.json = 2026年3月期の半期 を上書きする。
+    導出値 (2027) なら過去データと衝突しない。期首が読めなければ None (誤年度保存よりスキップ)"""
+    try:
+        s = datetime.strptime(period_start or "", "%Y-%m-%d")
+        return (s.replace(year=s.year + 1) - timedelta(days=1)).strftime("%Y-%m-%d")
+    except ValueError:
+        return None
 
 
 def resolve_ticker(sec_code: str, industry_map: dict) -> str | None:
@@ -150,6 +166,11 @@ def expected_docs_for(date_str: str, results: list[dict], industry_map: dict) ->
         period_end = r.get("periodEnd", "")
         if not period_end:
             continue
+        if doc_type in ("160", "170"):
+            # daily_update と同一規則: 半期の periodEnd は版により半期末/年度末が揺れるため期首から導出
+            period_end = fiscal_year_end_for_half(r.get("periodStart"), r.get("periodEnd"))
+            if period_end is None:
+                continue
         docs.append({
             "doc_id": r["docID"],
             "ticker": ticker,
@@ -234,7 +255,8 @@ def judge_store(doc: dict, store_idx: dict[str, list[Path]]) -> tuple[str, str]:
             return "MISSING", f"{doc['ticker']} {doc['name'][:14]} {fy}.json なし (ZIPは有)"
         return best[1], best[2]
 
-    # 半期: EDINETのperiodEndは会計年度末を指す (実測: 5942の半期 periodEnd=2026-11-30) ため
+    # 半期: fiscal_year は期首から導出した会計年度末の年 (expected_docs_for 参照。periodEnd は
+    # 版により半期末/年度末が揺れる — 2026-12 に155件の誤年度保存を起こした) ため
     # store側の中間ファイルは {fiscal_year}_Q2.json。
     # 汚染検知が最優先: 半期docIDが {fy}.json に入っていたら年度汚染 (S0 T4事故クラス) = hard fail
     fy = doc["fiscal_year"]

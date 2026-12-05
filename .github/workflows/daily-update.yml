@@ -1,14 +1,21 @@
 name: Daily Stock Data Update
 
 on:
-  # ⚠️ cron一時停止中 (2026-07-07): R2のxbrl_storeがローカルの全量復旧 (RECOVERY_2026-07-06.md)
-  # より古く、このままcronが走ると古いstoreからの再生成でサイトデータが巻き戻るため。
-  # 再開手順: ローカルで R2_* 認証を設定し
-  #   python r2_sync.py upload-changed financial_analysis_system/xbrl_store fixed_assets_store --since 259200
-  # を実行してR2を追いつかせてから、以下を復活させる (OPS.md §9):
-  # schedule:
-  #   - cron: '0 21 * * *'   # 21:00 UTC = 06:00 JST (daily)
+  # 2026-12 再設計: PC不要運用 (Actions を正とする)。入力データは R2 の snapshot 1個で往復する。
+  # 前提: Secrets 7種登録 + Mac から初回 snapshot-upload 済み (DAILY_UPDATE_CLOUD_SETUP.md)。
+  # snapshot が R2 に無い間は "Download" ステップが即失敗するだけで、サイトは巻き戻らない。
+  schedule:
+    - cron: '0 21 * * *'   # 21:00 UTC = 06:00 JST (daily)
   workflow_dispatch:
+    inputs:
+      days:
+        description: '遡る日数 (既定2。長期停止からの回収時に増やす。TDnetは約1か月分しか遡れない)'
+        required: false
+        default: '2'
+
+concurrency:
+  group: daily-update
+  cancel-in-progress: false
 
 jobs:
   update:
@@ -47,7 +54,8 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
         working-directory: project
         run: |
-          python r2_sync.py download financial_analysis_system/xbrl_store fixed_assets_store land_price_data
+          # raw_tags を除いた日次処理の入力一式 (~1.3GB) を tar.gz 1個で取得。manifest と展開数を検算
+          python r2_sync.py snapshot-download pipeline-inputs
 
       - name: Run daily_update
         env:
@@ -55,12 +63,15 @@ jobs:
           Fudousan_API_KEY: ${{ secrets.FUDOUSAN_API_KEY }}
           PROJECT_ROOT: ${{ github.workspace }}/project
           PDF_ROOT: ${{ github.workspace }}/project/pdf_xbrl
+          DAYS: ${{ github.event.inputs.days || '2' }}
         working-directory: project
         run: |
+          # 入力値はシェルに直接展開しない (env 経由 + 数値検査)
+          case "$DAYS" in ''|*[!0-9]*) echo "::error::days は数値で指定 ($DAYS)"; exit 1;; esac
           # pdf_xbrl は git 非追跡・R2 download 対象外のため、fresh runner では存在せず
           # daily_update.py が pre-check (sys.exit 1) で即死していた。CI では空で作る
           mkdir -p pdf_xbrl
-          python daily_update.py --days 2
+          python daily_update.py --days "$DAYS"
 
       # S0 品質ゲート: 検算に落ちたデータ・推奨表現・LLM謝罪文は本番に出さない (落ちたらpushしない)
       - name: Validate frontend data quality (S0 gates)
@@ -69,9 +80,15 @@ jobs:
           python scripts/validate_payout.py
           python scripts/scan_forbidden.py
           python scripts/scan_report_quality.py
+          # Cloudflare Pages 上限 20,000 ファイル (out/ が律速。public は 15,000 未満を保つ = OPS §4)
+          N=$(find public -type f | wc -l)
+          echo "public files: $N"
+          if [ "$N" -ge 15000 ]; then echo "::error::public が $N ファイル (上限ガード15,000)"; exit 1; fi
 
-      - name: Upload changed data back to R2
-        if: always()
+      # 成功時のみ snapshot を更新 (失敗した run の半端な store で次回の入力を汚さない)。
+      # snapshot-upload は前回比 99% 未満のファイル数なら拒否 = 巻き戻り防止。
+      # raw_tags と ZIP原本は個別ファイルとしてアーカイブ (CI では読まないが修復ツールの原料)
+      - name: Upload data back to R2
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -79,10 +96,10 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
         working-directory: project
         run: |
-          python r2_sync.py upload-changed financial_analysis_system/xbrl_store fixed_assets_store --since 14400
-          # ZIP原本もR2へアーカイブ (E:ドライブ単独依存の解消。Actions単独運用への前提整備。
-          #  この run でDLした新規ZIPだけが対象なので容量・時間コストは小さい)
-          python r2_sync.py upload-changed pdf_xbrl --since 14400
+          python r2_sync.py snapshot-upload pipeline-inputs \
+            financial_analysis_system/xbrl_store fixed_assets_store land_price_data/land_price_by_city.json \
+            --exclude '*_raw_tags.json'
+          python r2_sync.py upload-changed financial_analysis_system/xbrl_store pdf_xbrl --since 14400
 
       - name: Commit and push frontend changes
         id: push_frontend

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import math
 import os
 import sys
 import time
@@ -168,6 +169,127 @@ def cmd_upload_changed(args):
     print(f"Total: {total_up} uploaded")
 
 
+# ---------------------------------------------------------------------------
+# Snapshot mode (2026-12): CI 用の「1ファイル tar.gz」同期
+#   xbrl_store は raw_tags 込みで ~87GB / 20万ファイルあり、ファイル単位 download は
+#   ランナーのディスク (~14GB) にも R2 無料枠 (10GB) にも収まらない。日次処理が読むのは
+#   core JSON + statements (~1.2GB) だけなので、raw_tags を除いた tar.gz 1個を往復させる。
+#   巻き戻り防止: manifest のファイル数が前回より min_ratio 未満に減る upload は拒否する。
+# ---------------------------------------------------------------------------
+SNAPSHOT_PREFIX = "snapshots"
+
+
+def _snapshot_members(base: Path, paths: list[str], excludes: list[str]) -> list[Path]:
+    import fnmatch
+    out = []
+    for p in paths:
+        root = base / p
+        if root.is_file():
+            out.append(root)
+            continue
+        if not root.exists():
+            raise SystemExit(f"snapshot: {p} が存在しません (空スナップショットで上書きしない)")
+        for fp in root.rglob("*"):
+            if fp.is_file() and not any(fnmatch.fnmatch(fp.name, ex) for ex in excludes):
+                out.append(fp)
+    return out
+
+
+def _get_remote_manifest(client, bucket: str, name: str) -> dict | None:
+    import json
+    try:
+        obj = client.get_object(Bucket=bucket, Key=f"{SNAPSHOT_PREFIX}/{name}/manifest.json")
+        return json.loads(obj["Body"].read())
+    except client.exceptions.NoSuchKey:
+        return None
+    except Exception as e:  # 404 は botocore の ClientError で来ることもある
+        if "NoSuchKey" in str(e) or "404" in str(e):
+            return None
+        raise
+
+
+def cmd_snapshot_upload(args):
+    import json
+    import tarfile
+    import tempfile
+    from datetime import datetime, timezone
+
+    client = get_client()
+    bucket = get_bucket()
+    base = Path(args.base or ".")
+    files = _snapshot_members(base, args.paths, args.exclude)
+    manifest = {
+        "name": args.name,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "paths": args.paths,
+        "exclude": args.exclude,
+        "file_count": len(files),
+        "total_bytes": sum(f.stat().st_size for f in files),
+    }
+    print(f"snapshot {args.name}: {manifest['file_count']} files, {manifest['total_bytes'] / 1e9:.2f} GB (raw)")
+
+    prev = _get_remote_manifest(client, bucket, args.name)
+    if prev and not args.force:
+        floor = math.ceil(prev["file_count"] * args.min_ratio)
+        if manifest["file_count"] < floor:
+            raise SystemExit(
+                f"REFUSED: ファイル数 {manifest['file_count']} < 前回 {prev['file_count']} x {args.min_ratio} = {floor}。"
+                " 巻き戻りの疑い。意図的なら --force")
+
+    with tempfile.TemporaryDirectory() as td:
+        tar_path = Path(td) / "snapshot.tar.gz"
+        with tarfile.open(tar_path, "w:gz", compresslevel=6) as tar:
+            for fp in files:
+                tar.add(fp, arcname=fp.relative_to(base).as_posix())
+        manifest["archive_bytes"] = tar_path.stat().st_size
+        print(f"  compressed: {manifest['archive_bytes'] / 1e6:.0f} MB")
+
+        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        dated_key = f"{SNAPSHOT_PREFIX}/{args.name}/history/{day}.tar.gz"
+        client.upload_file(str(tar_path), bucket, dated_key)
+        client.copy_object(Bucket=bucket, Key=f"{SNAPSHOT_PREFIX}/{args.name}/latest.tar.gz",
+                           CopySource={"Bucket": bucket, "Key": dated_key})
+        client.put_object(Bucket=bucket, Key=f"{SNAPSHOT_PREFIX}/{args.name}/manifest.json",
+                          Body=json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
+                          ContentType="application/json")
+        print(f"  uploaded: {dated_key} (+ latest, manifest)")
+
+    # 履歴は keep 世代だけ残す (ロールバック用)
+    hist = sorted(list_remote_objects(client, bucket, f"{SNAPSHOT_PREFIX}/{args.name}/history/"))
+    for key in hist[:-args.keep] if args.keep > 0 else []:
+        client.delete_object(Bucket=bucket, Key=key)
+        print(f"  pruned: {key}")
+
+
+def cmd_snapshot_download(args):
+    import tarfile
+    import tempfile
+
+    client = get_client()
+    bucket = get_bucket()
+    base = Path(args.base or ".")
+    manifest = _get_remote_manifest(client, bucket, args.name)
+    if not manifest:
+        raise SystemExit(f"snapshot {args.name}: manifest が R2 にありません (初回は snapshot-upload を先に)")
+    key = f"{SNAPSHOT_PREFIX}/{args.name}/" + (f"history/{args.date}.tar.gz" if args.date else "latest.tar.gz")
+    print(f"snapshot {args.name}: {key} (manifest {manifest['file_count']} files, {manifest['created_at']})")
+
+    with tempfile.TemporaryDirectory() as td:
+        tar_path = Path(td) / "snapshot.tar.gz"
+        client.download_file(bucket, key, str(tar_path))
+        n = 0
+        with tarfile.open(tar_path, "r:gz") as tar:
+            for m in tar:
+                # パストラバーサル防止: base の外へは書かない
+                if m.name.startswith("/") or ".." in Path(m.name).parts or not (m.isfile() or m.isdir()):
+                    raise SystemExit(f"不正なエントリ: {m.name}")
+                tar.extract(m, base)
+                n += m.isfile()
+    print(f"  extracted {n} files")
+    if not args.date and n != manifest["file_count"]:
+        raise SystemExit(f"展開数 {n} != manifest {manifest['file_count']} (破損の疑い)")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Cloudflare R2 sync helper")
     parser.add_argument("--base", default=None, help="Local base directory (default: cwd)")
@@ -187,6 +309,20 @@ def main():
     p_uc.add_argument("prefixes", nargs="+")
     p_uc.add_argument("--since", type=int, default=7200, help="Seconds (default 7200=2h)")
     p_uc.set_defaults(func=cmd_upload_changed)
+
+    p_su = sub.add_parser("snapshot-upload", help="paths を tar.gz 1個にまとめて snapshots/<name>/ へ")
+    p_su.add_argument("name")
+    p_su.add_argument("paths", nargs="+")
+    p_su.add_argument("--exclude", action="append", default=[], help="除外するファイル名glob (複数可)")
+    p_su.add_argument("--min-ratio", type=float, default=0.99, help="前回比ファイル数の下限 (巻き戻り防止)")
+    p_su.add_argument("--keep", type=int, default=14, help="history に残す世代数")
+    p_su.add_argument("--force", action="store_true", help="巻き戻りチェックを無視")
+    p_su.set_defaults(func=cmd_snapshot_upload)
+
+    p_sd = sub.add_parser("snapshot-download", help="snapshots/<name>/latest.tar.gz を展開")
+    p_sd.add_argument("name")
+    p_sd.add_argument("--date", help="history/<YYYY-MM-DD> を指定してロールバック")
+    p_sd.set_defaults(func=cmd_snapshot_download)
 
     args = parser.parse_args()
     args.func(args)

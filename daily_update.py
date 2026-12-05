@@ -94,6 +94,19 @@ class EdinetDoc:
     fiscal_year: int
 
 
+def fiscal_year_end_for_half(period_start: str | None, period_end: str | None = None) -> str | None:
+    """半期報告書の会計年度末 = 期首+1年-1日 (periodEnd は使わない)。
+    EDINET一覧の periodEnd は版により「半期末」と「年度末」が揺れる (2026-12 事故, 155件)。
+    変則決算 (例: 2026-04-01〜2026-12-31 の9か月決算。2871/263A/6890 で実在) でも periodEnd を
+    採用してはいけない: store は年で区切るため {2026}_Q2.json = 2026年3月期の半期 を上書きする。
+    導出値 (2027) なら過去データと衝突しない。期首が読めなければ None (誤年度保存よりスキップ)"""
+    try:
+        s = datetime.strptime(period_start or "", "%Y-%m-%d")
+        return (s.replace(year=s.year + 1) - timedelta(days=1)).strftime("%Y-%m-%d")
+    except ValueError:
+        return None
+
+
 def fetch_documents(date_str: str, api_key: str, industry_map: dict, log: logging.Logger) -> list[EdinetDoc]:
     url = f"{EDINET_API_BASE}/documents.json"
     params = {"date": date_str, "type": 2, "Subscription-Key": api_key}
@@ -125,6 +138,16 @@ def fetch_documents(date_str: str, api_key: str, industry_map: dict, log: loggin
         period_end = r.get("periodEnd", "")
         if not period_end:
             continue
+        if doc_type in ("160", "170"):
+            # 2026-12 事故: 半期の periodEnd は一覧の版によって「半期末」(2026-09-30) と
+            # 「会計年度末」(2027-03-31) の両方が返る (同一docIDが後日 opeDateTime 付きで再掲される)。
+            # 半期末を年度と誤認すると {前年}_Q2.json を今期の数値で上書きする (155件発生)。
+            # periodStart (=会計年度の期首) は版によらず一定なので、年度末はそこから導出する
+            fy_end = fiscal_year_end_for_half(r.get("periodStart"), r.get("periodEnd"))
+            if fy_end is None:
+                log.warning(f"  半期 {r.get('docID')} periodStart 不正 ({r.get('periodStart')}) → スキップ (誤年度保存を避ける)")
+                continue
+            period_end = fy_end
         fiscal_year = int(period_end[:4])
 
         docs.append(EdinetDoc(
@@ -150,6 +173,10 @@ def safe_filename(s: str) -> str:
 
 def download_reports(docs: list[EdinetDoc], api_key: str, log: logging.Logger) -> list[dict]:
     downloaded = []
+    # 取得済み ZIP の docID 索引 (1回だけ走査。書類ごとに glob すると15万ファイル×件数で極端に遅い)
+    by_doc_id: dict[str, Path] = {}
+    for p in PDF_ROOT.glob("[12][0-9][0-9][0-9]/*/*.zip"):  # 年フォルダのみ (隔離・短信は除外)
+        by_doc_id.setdefault(p.stem.rsplit("_", 1)[-1], p)
     for doc in docs:
         # S0 T4: 半期報告書(160)/訂正半期(170) を「訂正有報」と誤ラベルして 有報/ フォルダに
         # 保存していたバグの修正。有報フォルダは年度抽出 (xbrl_batch_extractor) の入力なので、
@@ -162,6 +189,12 @@ def download_reports(docs: list[EdinetDoc], api_key: str, log: logging.Logger) -
         period_compact = doc.period_end.replace("-", "")
         fname = f"{doc.ticker}_{safe_filename(doc.filer_name)}_{period_compact}_{doc_type_label}_{doc.doc_id}.zip"
         zip_path = year_dir / fname
+
+        # 同一docIDは名前・年度フォルダが違っても再DLしない (EDINET再掲による二重保存防止)
+        same_doc = by_doc_id.get(doc.doc_id)
+        if same_doc is not None and same_doc != zip_path and not zip_path.exists():
+            log.warning(f"  [SKIP] {doc.doc_id} は別名で取得済み: {same_doc.relative_to(PDF_ROOT)} (今回名 {fname})")
+            continue
 
         if zip_path.exists():
             log.info(f"  [SKIP] {fname} (already exists)")
@@ -702,6 +735,8 @@ def main():
     parser = argparse.ArgumentParser(description="Daily EDINET → Deploy pipeline")
     parser.add_argument("--date", help="Target date (YYYY-MM-DD). Default: yesterday JST")
     parser.add_argument("--days", type=int, default=1, help="Process N days back (default: 1)")
+    parser.add_argument("--no-push", action="store_true",
+                        help="Step 7 (commit+push) をスキップ。ローカルの追い付き実行・検証用")
     args = parser.parse_args()
 
     # Determine target dates
@@ -823,8 +858,12 @@ def main():
         regenerate_metrics(log)
 
         # Step 7: Git commit + push
-        log.info("Step 7: Git commit + push")
-        pushed = git_commit_push(unique_tickers, dates[-1], log, summary_line)
+        if args.no_push:
+            log.info("Step 7: --no-push 指定のため commit/push をスキップ")
+            pushed = False
+        else:
+            log.info("Step 7: Git commit + push")
+            pushed = git_commit_push(unique_tickers, dates[-1], log, summary_line)
 
     # Step 8: Audit - 過去N日のTDnet全件 vs xbrl_storeを突合し catastrophic miss を検知
     log.info("Step 8: Tanshin audit (TDnet vs xbrl_store)")

@@ -109,7 +109,14 @@ except ImportError:
 # ============================================================
 class Config:
     # XBRLファイルの場所 (env vars override for CI / cross-platform)
-    XBRL_BASE = Path(os.environ.get("PDF_ROOT") or r"E:\PDF\PDF+XBRL")
+    # 優先順: PDF_ROOT env > 旧Windows E: (存在時のみ) > リポ直下 pdf_xbrl (Mac/CI)
+    # ※ --scan-folder 指定時は main() で上書きする (2026-12 Mac移行時、既定のE:を探して
+    #    半期ZIPが「ZIPファイルが見つかりません」で全件失敗していた)
+    XBRL_BASE = Path(
+        os.environ.get("PDF_ROOT")
+        or (r"E:\PDF\PDF+XBRL" if Path(r"E:\PDF\PDF+XBRL").exists()
+            else Path(__file__).resolve().parent.parent / "pdf_xbrl")
+    )
 
     # 出力先
     OUTPUT_BASE = Path(os.environ.get("XBRL_STORE") or "./xbrl_store")
@@ -3007,6 +3014,11 @@ def main():
                         help='決算月（デフォルト: 3=3月決算）')
 
     args = parser.parse_args()
+
+    # --scan-folder はスキャン対象であると同時に ZIP 探索の基点でもある
+    # (find_xbrl_zips / find_quarterly_zips は Config.XBRL_BASE を見るため揃える)
+    if getattr(args, "scan_folder", None):
+        Config.XBRL_BASE = Path(args.scan_folder)
 
     # ★ 配当パッチモード: raw_tagsから配当データだけ再マッチング
     if args.patch_dividends:
