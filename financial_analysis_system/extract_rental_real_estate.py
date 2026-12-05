@@ -1,7 +1,7 @@
 """
 【役割】有報「賃貸等不動産」注記 → {年}_rental_real_estate.json (含み資産の補助)
 【呼び出し元】手動
-【状態】要Mac対応 (C: パス固定)。一覧: financial_analysis_system/README.md
+【状態】手動ツール。Mac 対応済み (2026-12-05 にリポ相対・環境変数化)。一覧: financial_analysis_system/README.md
 
 有報の「賃貸等不動産関係」注記から、簿価・時価・含み益を抽出する。
 
@@ -18,14 +18,15 @@ XBRL タグ: NotesRealEstateForLeaseEtcConsolidatedFinancialStatementsTextBlock
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
 from typing import Optional
 
-PROJECT_ROOT = Path(r"C:/Users/shun nabeno/Desktop/Local LLM Project")
-XBRL_STORE = PROJECT_ROOT / "financial_analysis_system" / "xbrl_store"
-OUTPUT_ROOT = PROJECT_ROOT / "fixed_assets_store"
+PROJECT_ROOT = Path(os.environ.get("PROJECT_ROOT") or Path(__file__).resolve().parent.parent)
+XBRL_STORE = Path(os.environ.get("XBRL_STORE") or (PROJECT_ROOT / "financial_analysis_system" / "xbrl_store"))
+OUTPUT_ROOT = Path(os.environ.get("FIXED_ASSETS_ROOT") or (PROJECT_ROOT / "fixed_assets_store"))
 
 TARGET_TAGS = (
     # JGAAP「賃貸等不動産関係」注記

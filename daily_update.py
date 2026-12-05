@@ -753,7 +753,7 @@ def main():
 
     # Pre-checks
     if not PDF_ROOT.exists():
-        print(f"ERROR: {PDF_ROOT} not found. Is E: drive mounted?")
+        print(f"ERROR: {PDF_ROOT} not found. ZIP 原本の置き場所 (リポ直下 pdf_xbrl/ か環境変数 PDF_ROOT) を確認。外付けから戻すなら ops/restore_from_ssd.sh")
         sys.exit(1)
 
     api_key = load_api_key()

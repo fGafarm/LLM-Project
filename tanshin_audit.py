@@ -40,7 +40,7 @@ TANSHINN_KEYWORDS = ("決算短信", "四半期決算短信")
 
 # 抽出失敗が既知の構造的限界 (Summary無し / Attachment-only ZIPで tse-(an)edjpfr taxonomy使用) で、
 # 毎日警告するとノイズになる ticker。将来 jpfr-t-cte/jpcrp_cor タグマッパーを実装すれば回収可能。
-# 確認方法: E:/PDF/PDF+XBRL/短信/{year}/{ticker}_*/*FY*.zip を unzip して
+# 確認方法: pdf_xbrl/短信/{year}/{ticker}_*/*FY*.zip を unzip して
 #   - XBRLData/Summary/ が無い
 #   - XBRLData/Attachment/0101010-acbs01-tse-acedjpfr-... 等が存在
 # なら該当する。

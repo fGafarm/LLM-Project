@@ -2,7 +2,7 @@
 """
 【役割】分割PDFから従業員・大株主・役員・沿革を抽出 → company_data/
 【呼び出し元】手動
-【状態】要Mac対応 (E: パス固定)。一覧: financial_analysis_system/README.md
+【状態】入力待ち。パスは対応済み (2026-12-05 にリポ相対・環境変数化) だが、入力の分割 PDF (pdf_split/・SPLIT_PDF_ROOT) が Mac に無い。pdfplumber が必要。一覧: financial_analysis_system/README.md
 
 Company Data Extractor - Split PDF → Structured JSON
 有価証券報告書の分割PDFから企業情報を構造化抽出する
@@ -14,6 +14,7 @@ LLM不使用 - pdfplumber + regex のみ
 import pdfplumber
 import re
 import json
+import os
 import sys
 import io
 import time
@@ -23,8 +24,9 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
-PDF_BASE = Path("E:/PDF/本番用PDF分割")
-OUTPUT_DIR = Path("financial_analysis_system/company_data") if not Path("company_data").exists() else Path("company_data")
+# 入力 = 有報PDFを章ごとに分割したフォルダ (旧 E:/PDF/本番用PDF分割)。Mac には未配置 → SPLIT_PDF_ROOT で指定
+PDF_BASE = Path(os.environ.get("SPLIT_PDF_ROOT") or (Path(__file__).resolve().parent.parent / "pdf_split"))
+OUTPUT_DIR = Path(os.environ.get("COMPANY_DATA_DIR") or (Path(__file__).resolve().parent / "company_data"))
 
 
 def clean_number(s):
@@ -830,7 +832,7 @@ def extract_company(company_dir: Path, year: str = "2024") -> dict:
 
 def run_batch(company_dirs: list, year: str = "2024", max_workers: int = 4):
     """バッチ処理（単年・逐次 - 後方互換用）"""
-    output_dir = Path("company_data")
+    output_dir = OUTPUT_DIR
     output_dir.mkdir(exist_ok=True)
 
     results = []
@@ -915,7 +917,7 @@ def parse_years(year_arg, years_arg):
 def run_batch_parallel(company_dirs, years, max_workers=8, skip_existing=False,
                        progress_file=None):
     """多年並列バッチ処理"""
-    output_dir = Path("company_data")
+    output_dir = OUTPUT_DIR
     output_dir.mkdir(exist_ok=True)
 
     # 進捗ロード

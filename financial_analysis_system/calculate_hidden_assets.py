@@ -23,11 +23,11 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-PROJECT_ROOT = Path(os.environ.get("PROJECT_ROOT") or r"C:/Users/shun nabeno/Desktop/Local LLM Project")
-LAND_PRICE_DB = PROJECT_ROOT / "land_price_data" / "land_price_by_city.json"
+PROJECT_ROOT = Path(os.environ.get("PROJECT_ROOT") or Path(__file__).resolve().parent.parent)
+LAND_PRICE_DB = Path(os.environ.get("LAND_PRICE_DB") or (PROJECT_ROOT / "land_price_data" / "land_price_by_city.json"))
 LAND_PRICE_POINTS = PROJECT_ROOT / "land_price_data" / "land_price_points.json"
 GEOCODE_CACHE = PROJECT_ROOT / "land_price_data" / "geocode_cache.json"
-ASSETS_ROOT = PROJECT_ROOT / "fixed_assets_store"
+ASSETS_ROOT = Path(os.environ.get("FIXED_ASSETS_ROOT") or (PROJECT_ROOT / "fixed_assets_store"))
 
 PREF_RE = re.compile(r"^(北海道|東京都|大阪府|京都府|.+?県)")
 

@@ -1,7 +1,7 @@
 """
 【役割】logs/ のローテーションと EDINET キャッシュのスリム化
-【呼び出し元】手動 (旧: archive/windows/weekly_audit.bat)
-【状態】手動ツール。注意: SLIM_KEYS に periodStart が無く、--apply は半期の年度判定用キャッシュを壊す (修正まで --apply 禁止)。一覧: README.md / 全体図: ARCHITECTURE.md
+【呼び出し元】ops/weekly_audit.sh (週次) / 手動
+【状態】稼働 (週次)。キャッシュの形式は yuho_audit.py と同じ (periodStart を含む。半期の年度判定に必要)。一覧: README.md / 全体図: ARCHITECTURE.md
 
 Rotate Logs — logs/ ディレクトリのローテーション (OPS.md §7).
 
@@ -15,7 +15,7 @@ Rotate Logs — logs/ ディレクトリのローテーション (OPS.md §7).
 使い方:
   python rotate_logs.py            # dry-run (何が動くか表示のみ)
   python rotate_logs.py --apply    # 実行
-毎週の実行は weekly_audit.bat に組込済み。
+毎週の実行は ops/weekly_audit.sh に組込済み。
 """
 from __future__ import annotations
 
@@ -32,7 +32,8 @@ LOG_DIR = Path(__file__).resolve().parent / "logs"
 ARCHIVE = LOG_DIR / "archive"
 CACHE_DIR = LOG_DIR / "edinet_cache"
 DOC_TYPES_TARGET = {"120", "130", "160", "170"}
-SLIM_KEYS = ("docID", "secCode", "docTypeCode", "periodEnd", "filerName")
+# yuho_audit.py fetch_document_list と同じキー。periodStart は半期の会計年度 (期首+1年-1日) の判定に使う
+SLIM_KEYS = ("docID", "secCode", "docTypeCode", "periodStart", "periodEnd", "filerName")
 
 
 def gzip_move(src: Path, apply: bool) -> str:
@@ -93,8 +94,8 @@ def main() -> int:
             continue
         if not isinstance(data, list):
             continue
-        # 既にスリム形式 (キーが最小セットのみ) ならスキップ
-        if data and set(data[0].keys()) <= set(SLIM_KEYS):
+        # 空 (休日) か、既にスリム形式 (キーが最小セットのみ) ならスキップ
+        if not data or set(data[0].keys()) <= set(SLIM_KEYS):
             continue
         slim = [{k: r.get(k) for k in SLIM_KEYS}
                 for r in data if r.get("docTypeCode") in DOC_TYPES_TARGET]

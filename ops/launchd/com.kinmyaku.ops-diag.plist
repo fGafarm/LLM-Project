@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 自動診断 (ops/ops_auto_diag.sh) を毎日 07:30 に実行する launchd テンプレート
+     (06:00 の Actions とデプロイが終わった後)。異常時は claude -p を起動するので費用が発生する。
+     __PROJ__ はリポのパスに置き換えてから登録する (手順は ops/README.md)。登録は任意。 -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.kinmyaku.ops-diag</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__PROJ__/ops/ops_auto_diag.sh</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>7</integer>
+    <key>Minute</key>
+    <integer>30</integer>
+  </dict>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__PROJ__/logs/launchd_ops_diag.log</string>
+  <key>StandardErrorPath</key>
+  <string>__PROJ__/logs/launchd_ops_diag.log</string>
+</dict>
+</plist>

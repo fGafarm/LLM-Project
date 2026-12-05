@@ -21,32 +21,35 @@
 
 ```bash
 .venv/bin/python financial_analysis_system/xbrl_batch_extractor.py \
-  --scan-folder pdf_xbrl --years 2026 --output financial_analysis_system/xbrl_store
-# --output を忘れると古い場所 (./xbrl_store) に書いてしまう
+  --scan-folder pdf_xbrl --years 2026
+# 出力先の既定は正史 financial_analysis_system/xbrl_store (2026-12-05 修正。旧版は ./xbrl_store に書いた)
 ```
+
+パスはすべて「リポ相対の既定 + 環境変数で上書き」です (PROJECT_ROOT・PDF_ROOT・XBRL_STORE・FIXED_ASSETS_ROOT・LAND_PRICE_DB・SPLIT_PDF_ROOT・COMPANY_DATA_DIR)。
+手動ツールの追加ライブラリは `../requirements-tools.txt`。
 
 ## 手動ツール
 
 | ファイル | 役割 | 状態・注意 |
 |---|---|---|
-| `audit_yuho_coverage.py` | 有報の全量カバレッジ監査 (手元の全 ZIP vs store、年単位) | Mac で動く。現在 FAIL 452件 (訂正有報の年度振り分けの疑い) |
-| `detect_interim_contamination.py` | 半期の値が年度ファイルに混入した企業を検出・改名 | **必ず `--store financial_analysis_system/xbrl_store` を付ける** (既定値が誤り)。結果の `interim_contamination_report.json` は generate_all_companies が読む |
+| `audit_yuho_coverage.py` | 有報の全量カバレッジ監査 (手元の全 ZIP vs store、年単位) | Mac で動く (`ops/weekly_audit.sh --local` からも)。現在 FAIL 452件 (訂正有報の年度振り分けの疑い) |
+| `detect_interim_contamination.py` | 半期の値が年度ファイルに混入した企業を検出・改名 | 既定の store は正史 (2026-12-05 修正)。**`--apply` なしでも** `interim_contamination_report.json` (git 管理・generate_all_companies が読む) を書き換える |
 | `verify_50_quality.py` | company_data (役員・大株主・沿革) の品質検査 | Mac で動く |
-| `a29_zoning.py` | 用途地域 (A29) の検索インデックス。calculate_hidden_assets の全量再計算が使う | **要Mac対応** (C: パス固定。Mac では用途地域の補正がエラーなしで外れる) |
-| `batch_extract_facilities.py` | 全上場企業の設備を一括抽出 (年1回) | **要Mac対応** |
-| `build_land_price_db.py` | 地価DB を作る (年1回) | **要Mac対応**。入力ファイル名と年度が固定 |
-| `extract_all_statements.py` | 財務三表の原本構造 → `{年}_statements.json` | **要Mac対応** (E: パス)。日次に入っておらず FY2026 は未生成 |
-| `extract_company_data.py` | 分割 PDF から役員・大株主・従業員・沿革を抽出 → `company_data/` | **要Mac対応** (E: パス) |
-| `extract_rental_real_estate.py` | 賃貸等不動産の注記 → `{年}_rental_real_estate.json` | **要Mac対応** |
-| `geocode_facilities.py` | 設備住所のジオコーディング → `land_price_data/geocode_cache.json` | **要Mac対応** |
-| `patch_comprehensive_tags.py` | raw_tags から B/S 内訳・CF 明細・株主構成など134項目を後付け | **要Mac対応**。再抽出のたびに134項目が消えるので、抽出本体への統合が必要 |
-| `migrate_revenue_tags.py` | revenue 欠損行を raw_tags から補完 | **要Mac対応**。保険業の売上定義が決まったら再利用する予定 |
+| `a29_zoning.py` | 用途地域 (A29) の検索インデックス。calculate_hidden_assets の全量再計算が使う | Mac で動作確認済み (98,440 ポリゴン)。pyshp・shapely が必要 (requirements-tools.txt)。無いと用途地域の補正がエラーなしで外れる |
+| `batch_extract_facilities.py` | 全上場企業の設備を一括抽出 (年1回) | Mac 対応済み |
+| `build_land_price_db.py` | 地価DB を作る (年1回) | Mac 対応済み。入力ファイル名と年度 (L01-24・L02-23) が固定 |
+| `extract_all_statements.py` | 財務三表の原本構造 → `{年}_statements.json` | Mac 対応済み。日次に入っておらず FY2026 は未生成 |
+| `extract_company_data.py` | 分割 PDF から役員・大株主・従業員・沿革を抽出 → `company_data/` | **入力待ち**: 分割 PDF (`pdf_split/`) が Mac に無い。pdfplumber が必要 |
+| `extract_rental_real_estate.py` | 賃貸等不動産の注記 → `{年}_rental_real_estate.json` | Mac 対応済み |
+| `geocode_facilities.py` | 設備住所のジオコーディング → `land_price_data/geocode_cache.json` | Mac 対応済み |
+| `patch_comprehensive_tags.py` | raw_tags から B/S 内訳・CF 明細・株主構成など134項目を後付け | Mac 対応済み。再抽出のたびに134項目が消えるので、抽出本体への統合が必要 |
+| `migrate_revenue_tags.py` | revenue 欠損行を raw_tags から補完 | Mac 対応済み。保険業の売上定義が決まったら再利用する予定 |
 
 ## 休止中 (LLM レポート生成)
 
 | ファイル | 役割 | 状態 |
 |---|---|---|
-| `Run_integrated_v10_2.py` | LLM 業績レポート (PORTA) 生成の最新版。出力 `porta102_*.json` が、サイトの企業ページにあるレポート文 (約1,000社) の元 | Windows・Ollama 前提。入力の `Report本番用/` が Mac に無い。再開するかは未決定 |
+| `Run_integrated_v10_2.py` | LLM 業績レポート (PORTA) 生成の最新版。出力 `porta102_*.json` が、サイトの企業ページにあるレポート文 (約1,000社) の元 | Ollama 前提。パスはリポ相対化済み。入力の分割 PDF と `Report本番用/` が Mac に無い。再開するかは未決定 |
 | `run_nikkei225_batch.py` | 日経225社分を一括生成 (上を呼ぶ) | 同上 |
 | `nikkei225_codes.txt`・`xbrl_tags_cache.json` | 上の2本が使うデータ | 同上 |
 

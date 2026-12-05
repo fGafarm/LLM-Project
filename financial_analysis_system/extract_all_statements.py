@@ -2,7 +2,7 @@
 """
 【役割】財務三表の原本構造 → {年}_statements.json (サイトの「財務三表」タブの元)
 【呼び出し元】手動 (日次に未組込)
-【状態】要Mac対応 (E: パス固定)。FY2026 分は未生成。一覧: financial_analysis_system/README.md
+【状態】手動ツール。Mac 対応済み (2026-12-05 にリポ相対・環境変数化)。日次に入っておらず FY2026 分は未生成。一覧: financial_analysis_system/README.md
 
 XBRL財務三表の原本構造を抽出するスクリプト
 
@@ -35,11 +35,11 @@ from lxml import etree
 # ============================================================
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-XBRL_STORE = os.path.join(BASE_DIR, "xbrl_store")
+XBRL_STORE = os.environ.get("XBRL_STORE") or os.path.join(BASE_DIR, "xbrl_store")
 LABEL_DICT_PATH = os.path.join(BASE_DIR, "standard_taxonomy_labels.json")
 
 # ZIP source directories
-ZIP_BASES = [r"E:\PDF\PDF+XBRL"]
+ZIP_BASES = [os.environ.get("PDF_ROOT") or os.path.join(os.path.dirname(BASE_DIR), "pdf_xbrl")]  # {base}/{年}/有報/*.zip
 
 # Map _pre.xml role URIs to statement types
 ROLE_MAPPING = {

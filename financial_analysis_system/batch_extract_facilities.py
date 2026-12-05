@@ -1,17 +1,18 @@
 """
 【役割】全上場企業の設備を一括抽出 (年1回の全量更新)
 【呼び出し元】手動
-【状態】手動ツール。要Mac対応 (C:/E: パス固定)。一覧: financial_analysis_system/README.md
+【状態】手動ツール (年1回)。Mac 対応済み (2026-12-05 にリポ相対・環境変数化)。一覧: financial_analysis_system/README.md
 
 全上場企業の有価証券報告書から「主要な設備の状況」を一括抽出。
 
-入力: E:/PDF/PDF+XBRL/{year}/有報/{code}_{name}_{date}_有報_{docID}.zip
+入力: pdf_xbrl/{year}/有報/ (環境変数 PDF_ROOT で変更可) の {code}_{name}_{date}_有報_{docID}.zip
 出力: fixed_assets_store/{code}_{name}/{year}_facilities.json
 ログ: fixed_assets_store/_extract_log_{year}.json (業種別カバー率)
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import time
@@ -22,10 +23,10 @@ from collections import defaultdict
 sys.path.insert(0, str(Path(__file__).parent))
 from extract_setsubi import extract_facilities  # type: ignore
 
-PROJECT_ROOT = Path(r"C:/Users/shun nabeno/Desktop/Local LLM Project")
+PROJECT_ROOT = Path(os.environ.get("PROJECT_ROOT") or Path(__file__).resolve().parent.parent)
 INDUSTRY_JSON = PROJECT_ROOT / "StockFlow" / "scripts" / "industry_mapping.json"
-PDF_ROOT = Path(r"E:/PDF/PDF+XBRL")
-OUT_ROOT = PROJECT_ROOT / "fixed_assets_store"
+PDF_ROOT = Path(os.environ.get("PDF_ROOT") or (PROJECT_ROOT / "pdf_xbrl"))
+OUT_ROOT = Path(os.environ.get("FIXED_ASSETS_ROOT") or (PROJECT_ROOT / "fixed_assets_store"))
 
 ZIP_NAME_RE = re.compile(r"^([A-Z0-9]{4,5})_(.+?)_(?:\d{8}|unknown)_(?:有報|訂正有報)_([A-Z0-9]+)\.zip$")
 

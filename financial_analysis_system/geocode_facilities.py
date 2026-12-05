@@ -1,7 +1,7 @@
 """
 【役割】設備住所のジオコーディング → land_price_data/geocode_cache.json
 【呼び出し元】手動
-【状態】要Mac対応 (C: パス固定)。一覧: financial_analysis_system/README.md
+【状態】手動ツール。Mac 対応済み (2026-12-05 にリポ相対・環境変数化)。一覧: financial_analysis_system/README.md
 
 fixed_assets_store の全社設備住所を Nominatim でジオコーディングし、
 緯度経度キャッシュを `geocode_cache.json` に保存する。
@@ -14,6 +14,7 @@ fixed_assets_store の全社設備住所を Nominatim でジオコーディン�
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import time
@@ -22,8 +23,8 @@ import urllib.request
 from pathlib import Path
 from typing import Optional
 
-PROJECT_ROOT = Path(r"C:/Users/shun nabeno/Desktop/Local LLM Project")
-ASSETS_ROOT = PROJECT_ROOT / "fixed_assets_store"
+PROJECT_ROOT = Path(os.environ.get("PROJECT_ROOT") or Path(__file__).resolve().parent.parent)
+ASSETS_ROOT = Path(os.environ.get("FIXED_ASSETS_ROOT") or (PROJECT_ROOT / "fixed_assets_store"))
 CACHE_PATH = PROJECT_ROOT / "land_price_data" / "geocode_cache.json"
 USER_AGENT = "kinmyakucode/1.0 (https://kinmyakucode.com; data@kinmyakucode.com)"
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"

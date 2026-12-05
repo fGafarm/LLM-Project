@@ -5,7 +5,7 @@
 
 - **全体の関係図 → [ARCHITECTURE.md](ARCHITECTURE.md)** (最初にここを読む)
 - 毎朝の自動更新 (GitHub Actions + Cloudflare R2) の設定 → [DAILY_UPDATE_CLOUD_SETUP.md](DAILY_UPDATE_CLOUD_SETUP.md)
-- 運用ルールブック (Windows 時代の記述を含む) → [OPS.md](OPS.md)
+- 運用ルールブック (毎朝の確認・push 手順・復旧手順・未解決事項) → [OPS.md](OPS.md)
 
 サイト本体は別リポ **kinmyakucode** (private) で、このリポの `StockFlow/` に clone して使います (このリポの git には入りません)。
 
@@ -18,11 +18,12 @@
 | `daily_update.py` | **日次パイプラインの本体** (EDINET・TDnet → store → サイト用 JSON → 監査) | ○ |
 | `yuho_audit.py` / `tanshin_audit.py` | 取込漏れ監査 (有報・半期 / 決算短信)。日次で自動実行 | ○ |
 | `r2_sync.py` | Cloudflare R2 との入出力 (snapshot の往復) | ○ |
-| `health_check.py` | 健康診断 (手動・Windows 前提の判定が残る) | ○ |
+| `health_check.py` | 健康診断 (Actions の成否・本番データの鮮度・git・秘密情報。`--local` で手元も)。毎朝これ1つ | ○ |
 | `rotate_logs.py` / `report_reconcile.py` | ログ整理 / 表示と store の売上突合 (手動) | ○ |
 | `us_yuho_audit.py` / `tw_audit.py` | 米国・台湾の取込漏れ監査 (手動) | ○ |
-| `requirements-daily.txt` | CI (日次) で入れる Python パッケージ | ○ |
+| `requirements-daily.txt` / `requirements-tools.txt` | CI (日次) で入れる Python パッケージ / 手動ツール用の追加分 | ○ |
 | `.github/workflows/daily-update.yml` | 毎朝 06:00 JST の自動更新 | ○ |
+| [`ops/`](ops/README.md) | Mac の運用スクリプト (SSD バックアップ・復元、週次監査、自動診断、launchd テンプレート) | ○ |
 | [`financial_analysis_system/`](financial_analysis_system/README.md) | XBRL 抽出・検算・含み資産などの処理群と、正本データ `xbrl_store/` | コードのみ ○ |
 | [`us_financial_analysis/`](us_financial_analysis/README.md) | 米国企業 (SEC) の取得・変換 (手動) | コードのみ ○ |
 | [`tw_financial_analysis/`](tw_financial_analysis/README.md) | 台湾企業 (TWSE) の取得 (休止中) | コードのみ ○ |
@@ -42,19 +43,23 @@
 3. 「状態」の意味:
    - **稼働中** … 毎朝の自動更新 (CI) で動いている
    - **手動ツール** … 必要なときに人が実行する
-   - **要Mac対応** … Windows のパス (C:/ E:/) が書かれたままで、Mac では動かない
+   - **入力待ち** … コードは Mac で動くが、入力データが Mac に無い (分割 PDF・SEC の生データなど)
    - **休止中 / 停止中** … 今は動かしていない (再開するかは未決定のものを含む)
 
 ## よく使うコマンド (Mac)
 
 ```bash
 cd ~/dev/kinmyaku
+.venv/bin/python health_check.py                       # 朝の確認 (Actions・本番データ・git・秘密情報)
 .venv/bin/python daily_update.py --days 2 --no-push   # 手元で日次処理 (commit/push しない)
 .venv/bin/python yuho_audit.py --days 7               # 有報・半期の取込漏れを確認
 gh run list -R fGafarm/LLM-Project -L 5                # 自動更新の結果を確認
+ops/backup_to_ssd.sh /Volumes/<SSD名>/LLM-Project-Backup   # git 管理外データの控え
 ```
+
+Python の環境: `python3 -m venv .venv && .venv/bin/pip install -r requirements-daily.txt -r requirements-tools.txt`
 
 ## 秘密情報のルール
 
-- 置き場所は `backend/.env` と `backend/keys/` だけ (どちらも gitignore 済み)。CI は GitHub Secrets を使う。
+- 置き場所は `backend/.env` と `backend/keys/` だけ (どちらも丸ごと gitignore 済み)。CI は GitHub Secrets を使う。
 - このリポは **public** です。メールアドレス・個人のパス・API キーをコードやログに書かないこと。

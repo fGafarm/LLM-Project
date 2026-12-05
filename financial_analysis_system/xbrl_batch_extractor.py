@@ -42,7 +42,7 @@ XBRL Batch Extractor v1.1 - 拡張版（全主要財務データ対応）
   python xbrl_batch_extractor.py --all --years 2022,2023
 
   # 指定フォルダ内のZIPを全て処理
-  python xbrl_batch_extractor.py --scan-folder "E:\\PDF\\PDF+XBRL"
+  python xbrl_batch_extractor.py --scan-folder ../pdf_xbrl --years 2026
 
 出力:
   xbrl_store/
@@ -113,22 +113,18 @@ except ImportError:
 # ============================================================
 class Config:
     # XBRLファイルの場所 (env vars override for CI / cross-platform)
-    # 優先順: PDF_ROOT env > 旧Windows E: (存在時のみ) > リポ直下 pdf_xbrl (Mac/CI)
-    # ※ --scan-folder 指定時は main() で上書きする (2026-12 Mac移行時、既定のE:を探して
-    #    半期ZIPが「ZIPファイルが見つかりません」で全件失敗していた)
-    XBRL_BASE = Path(
-        os.environ.get("PDF_ROOT")
-        or (r"E:\PDF\PDF+XBRL" if Path(r"E:\PDF\PDF+XBRL").exists()
-            else Path(__file__).resolve().parent.parent / "pdf_xbrl")
-    )
+    # 優先順: PDF_ROOT env > リポ直下 pdf_xbrl (Mac/CI)。旧 Windows の E: は 2026-12 に廃止
+    # ※ --scan-folder 指定時は main() で上書きする
+    XBRL_BASE = Path(os.environ.get("PDF_ROOT") or (Path(__file__).resolve().parent.parent / "pdf_xbrl"))
 
-    # 出力先
-    OUTPUT_BASE = Path(os.environ.get("XBRL_STORE") or "./xbrl_store")
+    # 出力先: 既定を正本 store (このファイルの隣の xbrl_store) にする。
+    # 旧既定 "./xbrl_store" (カレント相対) は --output を忘れるとレガシー store に書く事故 (†G) の原因だった
+    OUTPUT_BASE = Path(os.environ.get("XBRL_STORE") or (Path(__file__).resolve().parent / "xbrl_store"))
 
     # Google Sheets設定（taxonomy読み込み用）
     PROJECT_DIR = Path(
         os.environ.get("BACKEND_DIR")
-        or os.environ.get("PROJECT_ROOT", r"C:\Users\shun nabeno\Desktop\Local LLM Project") + "/backend"
+        or Path(os.environ.get("PROJECT_ROOT") or Path(__file__).resolve().parent.parent) / "backend"
     )
     TAXONOMY_SPREADSHEET = "StockFlow企業データ"
     TAXONOMY_TAB = "taxonomy_config2"
@@ -2639,7 +2635,7 @@ def interactive_mode():
         print("\nコマンドライン使用例:")
         print("  python xbrl_batch_extractor.py --company 1301 --years 2020,2021,2022,2023")
         print("  python xbrl_batch_extractor.py --companies 1301,2802 --years 2022,2023")
-        print("  python xbrl_batch_extractor.py --scan-folder \"E:\\PDF\\PDF+XBRL\"")
+        print("  python xbrl_batch_extractor.py --scan-folder ../pdf_xbrl --years 2026")
         print("\nオプション:")
         print("  --company, -c   : 単一企業コード")
         print("  --companies     : 複数企業コード（カンマ区切り）")
@@ -3006,7 +3002,8 @@ def main():
                         help='年度（カンマ区切り）')
     parser.add_argument('--all', action='store_true', help='全企業を処理')
     parser.add_argument('--scan-folder', help='指定フォルダをスキャン')
-    parser.add_argument('--output', '-o', default='./xbrl_store', help='出力先')
+    parser.add_argument('--output', '-o', default=str(Config.OUTPUT_BASE),
+                        help='出力先 (既定: 正本 financial_analysis_system/xbrl_store。環境変数 XBRL_STORE で変更可)')
     parser.add_argument('--skip', type=int, default=0, help='最初のN社をスキップ（途中再開用）')
     parser.add_argument('--skip-existing', action='store_true',
                         help='既存JSONがある年度をスキップ（差分処理用）')

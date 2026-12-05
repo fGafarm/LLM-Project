@@ -1,7 +1,7 @@
 """
 【役割】10-K 原本のダウンロード
 【呼び出し元】手動
-【状態】要Mac対応 (config の E: パス)。一覧: us_financial_analysis/README.md
+【状態】手動ツール。保存先は config.EDGAR_DATA_DIR (既定 us_financial_analysis/edgar_data/。Mac には未取得)。一覧: us_financial_analysis/README.md
 
 SEC EDGAR 10-K Filing Downloader
 

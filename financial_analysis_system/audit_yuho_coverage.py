@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """【役割】有報の全量カバレッジ監査 (手元の全ZIP vs store、年単位)
 【呼び出し元】手動 (月1回・復旧後)
-【状態】手動ツール。一覧: financial_analysis_system/README.md
+【状態】手動ツール (ops/weekly_audit.sh --local からも)。環境変数 PDF_ROOT・XBRL_STORE に対応。一覧: financial_analysis_system/README.md
 
 有報の全数カバレッジ監査 (POSTMORTEM P0対策・tanshin_audit の有報版).
 
@@ -21,14 +21,15 @@
 """
 import argparse
 import json
+import os
 import re
 import sys
 from collections import defaultdict
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent.parent
-PDF_ROOT = PROJECT / "pdf_xbrl"
-STORE = PROJECT / "financial_analysis_system" / "xbrl_store"
+PDF_ROOT = Path(os.environ.get("PDF_ROOT") or (PROJECT / "pdf_xbrl"))
+STORE = Path(os.environ.get("XBRL_STORE") or (PROJECT / "financial_analysis_system" / "xbrl_store"))
 
 # ZIP名: {code}_{name}_{periodEnd}_{label}_{docID}.zip
 RE_ZIP = re.compile(r"^([0-9A-Z]{4,5})_(.+)_(\d{8})_(有報|訂正有報|半期報告書|訂正半期報告書|その他)_(S[0-9A-Z]+)\.zip$")

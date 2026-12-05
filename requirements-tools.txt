@@ -1,0 +1,7 @@
+# 手動ツール用の追加ライブラリ (日次の自動更新には不要。日次は requirements-daily.txt)
+#   .venv/bin/python -m pip install -r requirements-daily.txt -r requirements-tools.txt
+pyshp>=2.3      # 用途地域 A29 の shapefile 読込 (financial_analysis_system/a29_zoning.py)
+shapely>=2.0    # 用途地域の空間検索 (同上)。無いと calculate_hidden_assets の全量再計算で用途地域補正が黙って外れる
+xlrd>=2.0       # JPX 上場銘柄一覧 .xls の読込 (StockFlow/scripts/update_industry_mapping.py)
+pandas>=2.0     # 同上
+pdfplumber>=0.10  # 分割 PDF からの会社情報抽出 (financial_analysis_system/extract_company_data.py。入力の分割 PDF は Mac に未配置)

@@ -14,8 +14,8 @@
 - **kinmyakucode** (`StockFlow/` に別リポとして置く・private) … サイト本体。Next.js + Cloudflare Pages。
 - 毎朝の自動更新は **GitHub Actions** が行い、入力データは **Cloudflare R2** に置いた snapshot (圧縮ファイル1個) で受け渡します。Mac は不要です。
 
-> **現状 (2026-12-05)**: Secrets が未登録で R2 にも初回 snapshot が無いため、Actions は最初の checkout で失敗しています (サイトは巻き戻りません)。
-> 本番サイトのデータは 2026-07 のままです。手順は [DAILY_UPDATE_CLOUD_SETUP.md](DAILY_UPDATE_CLOUD_SETUP.md)。
+> **現状 (2026-12-05)**: cron は再開済みですが、Actions の Secrets 7種が未登録で R2 にも初回 snapshot が無いため、06:00 の run は失敗します (サイトは巻き戻りません)。
+> 本番サイトのデータは 2026-07-13 のままです。手順は [DAILY_UPDATE_CLOUD_SETUP.md](DAILY_UPDATE_CLOUD_SETUP.md)、毎朝の確認は `health_check.py` ([OPS.md](OPS.md) §2)。
 
 ---
 
@@ -180,11 +180,14 @@ flowchart LR
 | タイミング | 作業 | スクリプト | 備考 |
 |---|---|---|---|
 | 初回・長期停止の後 | Mac で追い付き実行 → snapshot を R2 へ | `daily_update.py --days N --no-push` → `r2_sync.py snapshot-upload` | DAILY_UPDATE_CLOUD_SETUP.md |
-| 月1回・復旧の後 | 有報の全量カバレッジ監査 | `financial_analysis_system/audit_yuho_coverage.py` | 現在 STALE 449件 (訂正有報の年度振り分けの疑い) |
-| 新規上場が増えたら | 業種マップ更新 | `StockFlow/scripts/update_industry_mapping.py` | JPX の data_j.xls が必要 |
-| 年1回 | 地価DB・設備の全量・用途地域 | `build_land_price_db.py`・`batch_extract_facilities.py` | **要Mac対応** (Windows パスのまま) |
-| 不定期 | 役員・大株主などの会社情報 | `extract_company_data.py` → `integrate_company_data.py` | **要Mac対応**。日次に入っていないので新規上場企業の分が増えない |
-| 不定期 | 米国企業の更新 | `companyfacts_to_xbrl_store.py` → `generate_us_tw_companies.py` | **要Mac対応** |
+| 毎朝 | 自動更新が動いたか・本番データの鮮度 | `health_check.py` | OPS.md §2 の表で対処 |
+| 週1回 | 健康診断 + 品質ゲート + ログ整理 | `ops/weekly_audit.sh` | launchd 登録は任意 (ops/README.md) |
+| 月1回・大きな修復の前後 | git 管理外データ・鍵・Claude メモリを外付け SSD へ | `ops/backup_to_ssd.sh` | raw_tags の控えはここだけ。SSD は暗号化推奨 |
+| 月1回・復旧の後 | 有報の全量カバレッジ監査 | `financial_analysis_system/audit_yuho_coverage.py` (`ops/weekly_audit.sh --local`) | 現在 STALE 449件 (訂正有報の年度振り分けの疑い) |
+| 新規上場が増えたら | 業種マップ更新 | `StockFlow/scripts/update_industry_mapping.py` | JPX の data_j.xls と xlrd (requirements-tools.txt) が必要 |
+| 年1回 | 地価DB・設備の全量・用途地域 | `build_land_price_db.py`・`batch_extract_facilities.py` | Mac 対応済み。用途地域には pyshp・shapely (requirements-tools.txt) |
+| 不定期 | 役員・大株主などの会社情報 | `extract_company_data.py` → `integrate_company_data.py` | 入力の分割 PDF (`pdf_split/`) が Mac に無い。日次に入っていないので新規上場企業の分が増えない |
+| 不定期 | 米国企業の更新 | `companyfacts_to_xbrl_store.py` → `generate_us_tw_companies.py` | 先に SEC の生データを `us_financial_analysis/edgar_data/` へ (us_financial_analysis/README.md) |
 | 休止中 | LLM レポート文の生成 | `Run_integrated_v10_2.py`・`run_nikkei225_batch.py` | 再開するかは未決定 (元データ Report本番用 が Mac に無い) |
 
 ---
@@ -195,12 +198,12 @@ flowchart LR
 
 1. **短信の取りこぼし**: EDINET の対象が0件の日は daily_update.py が短信 (Step T/T2) まで飛ばす。
 2. **AdSense のスクリプトが CSP でブロックされている**: `StockFlow/frontend/public/_headers`。
-3. **2026年度の134項目と `{年}_statements.json` が未生成**: 作る処理 (patch_comprehensive_tags.py・extract_all_statements.py) が日次に入っておらず、Mac でも動かない。
+3. **2026年度の134項目と `{年}_statements.json` が未生成**: 作る処理 (patch_comprehensive_tags.py・extract_all_statements.py) が日次に入っていない (Mac では動くようにした)。
 4. **含み資産の表示が 2024年度で固定**: integrate_hidden_assets.py と daily_update.py が 2024 年版を優先して読む。
-5. **rotate_logs.py --apply が半期用キャッシュの periodStart を消す** (修正まで --apply 禁止)。
-6. **公開リポに連絡先メールの直書き**: `us_financial_analysis/config.py`。
-7. **Windows パスのままの手動ツール**: 各 README の「要Mac対応」を参照。
-8. **en/es の辞書が二重管理でずれている**: `src/dictionaries` と `public/locales` (企業別掲示板を公開する前に同期が必要)。
+5. **en/es の辞書が二重管理でずれている**: `src/dictionaries` と `public/locales` (企業別掲示板を公開する前に同期が必要)。
+
+> 2026-12-05 の Mac 対応で解消したもの: Windows パスのままだった手動ツール (全部リポ相対 + 環境変数に)、`rotate_logs.py` が periodStart を消す問題、`us_financial_analysis/config.py` の連絡先メールの直書き (コードからは外したが、公開リポの git 履歴には残っている)、Windows 前提の `health_check.py` (Actions を見る版に書き直し)。
+> 最新の未解決一覧は [OPS.md](OPS.md) §9。
 
 ---
 

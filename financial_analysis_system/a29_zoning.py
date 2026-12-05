@@ -1,7 +1,7 @@
 """
 【役割】用途地域 (国土数値情報 A29) の検索インデックス
 【呼び出し元】calculate_hidden_assets.py の全量再計算 (main) から import
-【状態】手動ツール。要Mac対応: Windows パス固定のため、Mac では用途地域の補正がエラーなしで外れる。一覧: financial_analysis_system/README.md
+【状態】手動ツール。Mac で動作確認済み (2026-12-05 にリポ相対・環境変数化)。pyshp・shapely が必要 (requirements-tools.txt)。無いと全量再計算で用途地域の補正が外れる。一覧: financial_analysis_system/README.md
 
 A29 用途地域 (zoning) シェイプファイルからポリゴン全件をロードし、
 STRtree で緯度経度→用途地域コード のルックアップを提供する。
@@ -12,10 +12,11 @@ calculate_hidden_assets.py の estimate_use_category() を補強する。
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Optional
 
-PROJECT_ROOT = Path(r"C:/Users/shun nabeno/Desktop/Local LLM Project")
+PROJECT_ROOT = Path(os.environ.get("PROJECT_ROOT") or Path(__file__).resolve().parent.parent)
 A29_ROOT = PROJECT_ROOT / "land_price_data" / "A29-11"
 
 # 用途地域コード(A29_004) → 商業/住宅/工業 正規化
@@ -78,7 +79,8 @@ class A29ZoningIndex:
 
     def _load_one(self, shp_path: Path, shapefile_module) -> None:
         sf = shapefile_module.Reader(str(shp_path), encoding="cp932")
-        fields = [f[0] for f in sf.fields[1:]]
+        # A29 の DBF はフィールド名の NUL 以降にゴミ (例 "A29_004\x00H@") がある。pyshp 3 系はこれを残すので切り落とす
+        fields = [str(f[0]).split("\x00")[0].strip() for f in sf.fields[1:]]
         idx_004 = fields.index("A29_004")
         idx_002 = fields.index("A29_002") if "A29_002" in fields else None
         idx_003 = fields.index("A29_003") if "A29_003" in fields else None

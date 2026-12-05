@@ -1,7 +1,7 @@
 """
 【役割】地価DB (land_price_by_city.json / land_price_points.json) を作る (年1回)
 【呼び出し元】手動
-【状態】手動ツール。要Mac対応 (C: パス固定)。一覧: financial_analysis_system/README.md
+【状態】手動ツール。Mac 対応済み (2026-12-05 にリポ相対・環境変数化)。入力ファイル名と年度 (L01-24・L02-23) は固定。一覧: financial_analysis_system/README.md
 
 国土数値情報 L01 地価公示データ + L02 都道府県地価調査データを市区町村別に集計し、
 land_price_by_city.json を生成。
@@ -21,6 +21,7 @@ land_price_by_city.json を生成。
 from __future__ import annotations
 
 import json
+import os
 import re
 import statistics
 import sys
@@ -28,7 +29,7 @@ from pathlib import Path
 from collections import defaultdict
 from typing import Optional
 
-PROJECT_ROOT = Path(r"C:/Users/shun nabeno/Desktop/Local LLM Project")
+PROJECT_ROOT = Path(os.environ.get("PROJECT_ROOT") or Path(__file__).resolve().parent.parent)
 L01_GEOJSON_PATH = PROJECT_ROOT / "land_price_data" / "L01-24_GML" / "L01-24.geojson"
 L02_GEOJSON_PATH = PROJECT_ROOT / "land_price_data" / "L02-23_GML" / "L02-23.geojson"
 OUT_PATH = PROJECT_ROOT / "land_price_data" / "land_price_by_city.json"

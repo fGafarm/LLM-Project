@@ -1,32 +1,40 @@
 """
 【役割】パイプライン全体の健康診断 (朝の1コマンド)
-【呼び出し元】手動
-【状態】手動ツール。Windows・ローカル実行前提の判定が残り、Actions 運用では誤った CRIT が出る。一覧: README.md / 全体図: ARCHITECTURE.md
+【呼び出し元】手動 / ops/weekly_audit.sh / ops/ops_auto_diag.sh
+【状態】稼働 (Mac + GitHub Actions 運用版。2026-12-05 改訂)。一覧: README.md / 全体図: ARCHITECTURE.md
 
-Health Check — kinmyakucode パイプライン全体の健全性を1コマンドで診断する朝のダッシュボード.
+Health Check — kinmyakucode パイプライン全体の健全性を1コマンドで診断する。
 
 POSTMORTEM_2026-07-05 §4 P0-2 (日次ヘルスレポート) の実装。
 「エラーなく終わった」ではなく「動くべきものが動き、出るべきものが出たか」を確認する。
 
-チェック項目:
-  1. MOUNT    : pdf_xbrl junction / E: / 正史xbrl_store の存在
-  2. TASK     : Windows タスク DailyStockFlowUpdate の状態 (Disabled放置・失敗を検知)
-  3. GIT      : 両リポの dirty / ahead / behind (未pushの修正でCIが古いコードで走る事故を検知)
-  4. ACTIONS  : GitHub Actions daily-update の直近結果 (gh CLI があれば)
-  5. LOGS     : 最新 daily_update ログの鮮度とエラー数
-  6. DATA     : xbrl_store / frontend public/data の鮮度
-  7. AUDITS   : 最後の yuho_audit 結果 (logs/yuho_audit_last.json)
-  8. HYGIENE  : credentials.json の gitignore 漏れ等
+毎日の自動更新は GitHub Actions が正 (PC 不要)。そのため標準の検査は
+「クラウドで動いたか・本番サイトにデータが出たか」を見る。手元の Mac でパイプラインを
+動かしたとき (長期停止からの回収など) だけ、--local で手元の store・ログも見る。
+(旧版は手元のログ・ファイル時刻で判定していたため、Actions 運用では誤った CRIT が出ていた)
+
+標準のチェック項目:
+  1. ACTIONS  : daily-update.yml が有効か / 直近 run の成否と失敗ステップ / cron が止まっていないか / Secrets 7種
+  2. SITE     : kinmyakucode (origin/main) の public/data を最後に更新した commit = 本番データの鮮度
+  3. GIT      : 両リポの未コミット・未push・origin 先行
+  4. SCHEDULE : この Mac の launchd に登録した定期ジョブ (com.kinmyaku.*)。情報表示
+  5. HYGIENE  : 秘密情報 (backend/.env・backend/keys・credentials.json・.wrangler) が git 管理外か
+--local で追加:
+  6. MOUNT    : 手元の pdf_xbrl・正史 xbrl_store
+  7. LOGS     : 手元の daily_update ログ
+  8. DATA     : 手元の xbrl_store・public/data の更新時刻
+  9. AUDITS   : 手元で実行した yuho_audit の前回結果
 
 使い方:
-  python health_check.py            # 標準 (git fetch あり, ネットワーク監査なし) ~20秒
-  python health_check.py --fast     # git fetch なし (オフライン/即答)
-  python health_check.py --audit    # + tanshin_audit/yuho_audit を実行 (TDnet/EDINETへアクセス)
-  python health_check.py --gates    # + 品質ゲート3種 (validate_payout/scan_forbidden/scan_report_quality)
+  python health_check.py            # 標準 (git fetch + GitHub 参照) 約10秒
+  python health_check.py --fast     # ネットワークなし (git fetch・GitHub 参照を省略)
+  python health_check.py --local    # + 手元のデータ・ログ (Mac で daily_update を回したとき)
+  python health_check.py --audit    # + yuho_audit / tanshin_audit を手元の store に対して実走 (--local を含む)
+  python health_check.py --gates    # + 品質ゲート3種 (+ out/ があれば audit_meta)
   python health_check.py --full     # 全部
-  python health_check.py --json     # 機械可読JSON出力
+  python health_check.py --json     # 機械可読 JSON
 
-終了コード: 0=全OK / 1=WARNあり / 2=CRITICALあり
+終了コード: 0=全OK / 1=WARNあり / 2=CRITあり
 """
 from __future__ import annotations
 
@@ -37,7 +45,7 @@ import re
 import shutil
 import subprocess
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timezone
 from pathlib import Path
 
 PROJECT_ROOT = Path(os.environ.get("PROJECT_ROOT") or Path(__file__).resolve().parent)
@@ -47,6 +55,23 @@ STOCKFLOW_ROOT = Path(os.environ.get("STOCKFLOW_ROOT") or (PROJECT_ROOT / "Stock
 FRONTEND_DATA = STOCKFLOW_ROOT / "frontend" / "public" / "data"
 LOG_DIR = PROJECT_ROOT / "logs"
 PYTHON = os.environ.get("PYTHON_EXE") or sys.executable
+
+WORKFLOW = "daily-update.yml"
+# daily-update.yml の Secrets (DAILY_UPDATE_CLOUD_SETUP.md 手順3)。名前だけを見る (値は gh でも読めない)
+REQUIRED_SECRETS = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET",
+                    "KINMYAKU_PUSH_TOKEN", "EDINET_API_KEY", "FUDOUSAN_API_KEY")
+# cron は毎日 21:00 UTC (06:00 JST)。GitHub 側の遅延 (数時間あり得る) を見込んで 30 時間
+CRON_GRACE_H = 30
+# 失敗ステップ名 (前方一致) → よくある原因
+STEP_HINTS = (
+    ("Checkout kinmyakucode", "KINMYAKU_PUSH_TOKEN が未登録か期限切れ (2026-07 の連続失敗と同じ)"),
+    ("Download data from R2", "R2 の Secrets 未登録か、初回 snapshot-upload 未実施 (DAILY_UPDATE_CLOUD_SETUP.md 手順4)"),
+    ("Run daily_update", "パイプライン本体のエラー。run ログの [ERROR] 行を確認"),
+    ("Validate frontend data quality", "品質ゲート落ち (このときサイトには push されていない)"),
+    ("Upload", "REFUSED ならファイル数が前回比99%未満 = 巻き戻りの疑い (DAILY_UPDATE_CLOUD_SETUP.md)"),
+    ("Commit and push frontend", "kinmyakucode への push 失敗 (トークン権限・競合)"),
+    ("Yuho ingestion audit", "有報・半期の取込漏れ。run ログの named 一覧 → OPS.md §5"),
+)
 
 OK, WARN, CRIT = "OK", "WARN", "CRIT"
 _SEV = {OK: 0, WARN: 1, CRIT: 2}
@@ -75,61 +100,166 @@ def run(cmd: list[str], cwd: Path | None = None, timeout: int = 60) -> tuple[int
         return -2, "(command not found)"
 
 
-# ===========================================================================
-# 1. MOUNT
-# ===========================================================================
-def check_mount(rep: Report) -> None:
-    if not PDF_ROOT.exists():
-        rep.add("MOUNT", CRIT, f"pdf_xbrl が存在しない: {PDF_ROOT} — junction切れ (POSTMORTEM根本原因の再発)。E:ドライブ接続と `mklink /J` を確認")
-        return
-    years = sorted(p.name for p in PDF_ROOT.glob("20*") if p.is_dir())
-    if not years:
-        rep.add("MOUNT", CRIT, f"pdf_xbrl 配下に年フォルダが無い (マウント先が空): {PDF_ROOT}")
-    else:
-        rep.add("MOUNT", OK, f"pdf_xbrl OK (年フォルダ {years[0]}..{years[-1]})")
-    if not XBRL_STORE.is_dir():
-        rep.add("MOUNT", CRIT, f"正史 xbrl_store が存在しない: {XBRL_STORE}")
-    else:
-        n = sum(1 for p in XBRL_STORE.iterdir() if p.is_dir())
-        rep.add("MOUNT", OK if n > 3000 else WARN, f"正史 xbrl_store: {n:,} 企業フォルダ" + ("" if n > 3000 else " (少なすぎ — store破損の疑い)"))
-
-
-# ===========================================================================
-# 2. TASK (Windows スケジュールタスク)
-# ===========================================================================
-def check_task(rep: Report) -> None:
-    if os.name != "nt":
-        rep.add("TASK", OK, "(Windows以外のためスキップ)")
-        return
-    ps = ("$t = Get-ScheduledTask -TaskName 'DailyStockFlowUpdate' -ErrorAction SilentlyContinue; "
-          "if ($t) { $i = Get-ScheduledTaskInfo -TaskName 'DailyStockFlowUpdate'; "
-          "@{State=$t.State.ToString(); LastRunTime=$i.LastRunTime.ToString('yyyy-MM-dd HH:mm'); "
-          "LastTaskResult=$i.LastTaskResult; NextRunTime=[string]$i.NextRunTime} | ConvertTo-Json } "
-          "else { '{}' }")
-    rc, out = run(["powershell", "-NoProfile", "-Command", ps], timeout=30)
+def parse_iso(s: str | None) -> datetime | None:
+    if not s:
+        return None
     try:
-        info = json.loads(out.strip() or "{}")
-    except json.JSONDecodeError:
-        info = {}
-    if not info:
-        rep.add("TASK", WARN, "DailyStockFlowUpdate タスクが見つからない (削除済み? GitHub Actions単独運用なら想定内)")
+        d = datetime.fromisoformat(s.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def hours_since(d: datetime) -> float:
+    return (datetime.now(timezone.utc) - d).total_seconds() / 3600
+
+
+def repo_slug() -> str:
+    """LLM-Project の owner/name (GH_REPO > git remote > 既定)。"""
+    if os.environ.get("GH_REPO"):
+        return os.environ["GH_REPO"]
+    rc, url = run(["git", "-C", str(PROJECT_ROOT), "remote", "get-url", "origin"])
+    m = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?\s*$", url.strip()) if rc == 0 else None
+    return m.group(1) if m else "fGafarm/LLM-Project"
+
+
+# ===========================================================================
+# 1. ACTIONS (毎日の自動更新の本体)
+# ===========================================================================
+def check_actions(rep: Report, offline: bool) -> None:
+    if offline:
+        rep.add("ACTIONS", OK, "(--fast のため GitHub を参照せず省略)")
         return
-    state = info.get("State", "?")
-    result = info.get("LastTaskResult", "?")
-    last = info.get("LastRunTime", "?")
-    line = f"DailyStockFlowUpdate: State={state} LastRun={last} LastResult={result}"
-    if state == "Disabled":
-        rep.add("TASK", WARN, line + " — Disabledのまま。意図的な無効化なら再有効化の要否を判断 (Actions単独運用に移行するならこのままでOK)")
-    elif str(result) not in ("0", "267009", "267011"):  # 0=成功, 267009=実行中, 267011=未実行
-        rep.add("TASK", CRIT, line + " — 直近実行が失敗している。logs/scheduler.log を確認")
+    gh = shutil.which("gh")
+    if not gh:
+        rep.add("ACTIONS", CRIT, "gh CLI が無いので、毎日の自動更新 (GitHub Actions) の成否を確認できない → `brew install gh` のあと `gh auth login`")
+        return
+    repo = repo_slug()
+
+    # (a) ワークフローが有効か。public リポは60日間動きが無いと GitHub が schedule を自動で止める
+    rc, out = run([gh, "api", f"repos/{repo}/actions/workflows/{WORKFLOW}", "--jq", ".state"], timeout=30)
+    if rc != 0:
+        rep.add("ACTIONS", WARN, f"gh api が失敗 (認証切れ? `gh auth status`): {out.strip()[:120]}")
+        return
+    state = out.strip()
+    if state != "active":
+        rep.add("ACTIONS", CRIT, f"{WORKFLOW} が無効 (state={state})。disabled_inactivity は60日間リポに動きが無かったため → `gh workflow enable {WORKFLOW} -R {repo}`")
+
+    # (b) 直近の run
+    rc, out = run([gh, "run", "list", "-R", repo, "--workflow", WORKFLOW, "--limit", "5",
+                   "--json", "conclusion,status,createdAt,event,databaseId"], timeout=45)
+    try:
+        runs = json.loads(out) if rc == 0 else None
+    except json.JSONDecodeError:
+        runs = None
+    if runs is None:
+        rep.add("ACTIONS", WARN, f"gh run list が失敗: {out.strip()[:120]}")
+    elif not runs:
+        rep.add("ACTIONS", CRIT, f"{WORKFLOW} の実行履歴が無い (cron 未発火・ワークフロー未登録)")
     else:
-        rep.add("TASK", OK, line)
+        latest = runs[0]
+        created = parse_iso(latest.get("createdAt"))
+        when = created.strftime("%Y-%m-%d %H:%M UTC") if created else "?"
+        age_h = hours_since(created) if created else 1e9
+        status, concl = latest.get("status"), latest.get("conclusion") or ""
+        fails = sum(1 for r in runs if r.get("conclusion") == "failure")
+
+        if status != "completed":
+            result, sev = f"実行中 ({when} 開始)", OK
+        elif concl == "success":
+            result, sev = f"成功 ({when}, {latest.get('event')}) / 直近{len(runs)}回中 失敗{fails}", OK
+        else:
+            steps = failed_steps(gh, repo, latest.get("databaseId"))
+            hints = [h for s in steps for prefix, h in STEP_HINTS if s.startswith(prefix)]
+            result = (f"{concl} ({when}) 失敗ステップ: {', '.join(steps) or '?'}"
+                      + (f" — {hints[0]}" if hints else "")
+                      + f"。詳細: `gh run view {latest.get('databaseId')} -R {repo} --log-failed`")
+            sev = CRIT
+
+        if age_h <= CRON_GRACE_H:
+            rep.add("ACTIONS", sev, f"直近 run: {result}")
+        else:
+            # cron が止まっている。ただしワークフローを更新した直後なら初回発火待ち
+            changed = last_commit_time(PROJECT_ROOT, ".github/workflows/" + WORKFLOW)
+            if changed and created and changed > created and hours_since(changed) <= CRON_GRACE_H:
+                rep.add("ACTIONS", WARN, f"直近 run は {age_h / 24:.0f}日前。{WORKFLOW} が "
+                        f"{changed.astimezone().strftime('%m-%d %H:%M')} に更新されたので次の 06:00 JST が初回。前回の結果: {result}")
+            else:
+                rep.add("ACTIONS", CRIT, f"直近 run が {age_h / 24:.1f}日前 — 毎日の自動更新が動いていない "
+                        f"(origin の {WORKFLOW} の schedule・ワークフローの有効状態を確認)。前回の結果: {result}")
+
+    # (c) Secrets (名前のみ)
+    rc, out = run([gh, "secret", "list", "-R", repo, "--json", "name"], timeout=30)
+    try:
+        names = {s["name"] for s in json.loads(out)} if rc == 0 else None
+    except (json.JSONDecodeError, KeyError, TypeError):
+        names = None
+    if names is None:
+        rep.add("ACTIONS", WARN, "Secrets の一覧を取得できない (権限不足?)")
+    else:
+        missing = [n for n in REQUIRED_SECRETS if n not in names]
+        if missing:
+            rep.add("ACTIONS", CRIT, f"Actions の Secrets 未登録: {', '.join(missing)} → DAILY_UPDATE_CLOUD_SETUP.md 手順3 (値はチャットに貼らない)")
+        else:
+            rep.add("ACTIONS", OK, f"Secrets {len(REQUIRED_SECRETS)}種 登録済み")
+
+
+def failed_steps(gh: str, repo: str, run_id) -> list[str]:
+    if not run_id:
+        return []
+    rc, out = run([gh, "run", "view", str(run_id), "-R", repo, "--json", "jobs",
+                   "--jq", '[.jobs[].steps[] | select(.conclusion=="failure") | .name]'], timeout=45)
+    try:
+        return json.loads(out) if rc == 0 else []
+    except json.JSONDecodeError:
+        return []
+
+
+def last_commit_time(repo: Path, path: str, ref: str = "origin/main") -> datetime | None:
+    rc, out = run(["git", "-C", str(repo), "log", "-1", "--format=%cI", ref, "--", path])
+    return parse_iso(out) if rc == 0 else None
+
+
+# ===========================================================================
+# 2. SITE (本番データの鮮度 = kinmyakucode の origin/main)
+# ===========================================================================
+def check_site(rep: Report, offline: bool) -> None:
+    if not (STOCKFLOW_ROOT / ".git").exists():
+        rep.add("SITE", WARN, f"StockFlow (kinmyakucode) の clone が無い: {STOCKFLOW_ROOT}")
+        return
+    rc, out = run(["git", "-C", str(STOCKFLOW_ROOT), "log", "-1", "--format=%cI%x1f%an%x1f%s%x1f%b",
+                   "origin/main", "--", "frontend/public/data"])
+    parts = out.split("\x1f") if rc == 0 else []
+    when = parse_iso(parts[0]) if parts else None
+    if not when:
+        rep.add("SITE", WARN, f"origin/main の public/data の履歴を読めない: {out.strip()[:120]}")
+        return
+    author, subject = parts[1].strip(), parts[2].strip()
+    summary = next((l.strip() for l in (parts[3] if len(parts) > 3 else "").splitlines() if l.strip()), "")
+    age_h = hours_since(when)
+    # 週末・祝日は提出が無く commit されない日がある (年末年始は最大6日程度)
+    status = OK if age_h < 96 else (WARN if age_h < 168 else CRIT)
+    msg = (f"本番データの最終更新: {age_h / 24:.1f}日前 ({when.astimezone().strftime('%Y-%m-%d %H:%M')}, "
+           f"{author}: {subject[:60]})" + (f" / {summary[:100]}" if summary else ""))
+    if status == WARN:
+        msg += " — 更新が止まっている疑い。ACTIONS が成功していて提出が無かっただけ (連休) なら問題なし"
+    elif status == CRIT:
+        msg += " — 1週間以上サイトのデータが更新されていない。ACTIONS の結果を確認"
+    if offline:
+        msg += " (--fast: 前回 fetch 時点)"
+    rep.add("SITE", status, msg)
 
 
 # ===========================================================================
 # 3. GIT (両リポ)
 # ===========================================================================
-def check_git(rep: Report, do_fetch: bool) -> None:
+def fetch_all() -> None:
+    for path in (PROJECT_ROOT, STOCKFLOW_ROOT):
+        if (path / ".git").exists():
+            run(["git", "-C", str(path), "fetch", "-q", "origin"], timeout=60)
+
+
+def check_git(rep: Report) -> None:
     for label, path, critical_files in (
         ("root(LLM-Project)", PROJECT_ROOT, ("daily_update.py", "yuho_audit.py", "tanshin_audit.py", ".github/workflows/daily-update.yml")),
         ("StockFlow(kinmyakucode)", STOCKFLOW_ROOT, ()),
@@ -137,66 +267,105 @@ def check_git(rep: Report, do_fetch: bool) -> None:
         if not (path / ".git").exists():
             rep.add("GIT", WARN, f"{label}: .git が見つからない ({path})")
             continue
-        if do_fetch:
-            run(["git", "-C", str(path), "fetch", "origin"], timeout=45)
         rc, porcelain = run(["git", "-C", str(path), "status", "--porcelain"])
         dirty = [l for l in porcelain.splitlines() if l.strip()]
-        modified = [l[3:] for l in dirty if l.startswith((" M", "M "))]
+        paths = [l[3:] for l in dirty]
         rc, counts = run(["git", "-C", str(path), "rev-list", "--left-right", "--count", "origin/main...main"])
         behind = ahead = 0
         m = re.match(r"\s*(\d+)\s+(\d+)", counts)
         if m:
             behind, ahead = int(m.group(1)), int(m.group(2))
-        msg = f"{label}: 変更{len(dirty)}件 / origin比 ahead {ahead}, behind {behind}"
-        crit_mod = [f for f in critical_files if any(f in mm for mm in modified)]
-        if ahead > 0 and label.startswith("root"):
-            rep.add("GIT", WARN, msg + f" — 未pushコミット{ahead}件。CI (GitHub Actions) は origin の古いコードで毎朝走っている。push承認を検討")
+        msg = f"{label}: 未コミット{len(dirty)}件 / origin 比 ahead {ahead}・behind {behind}"
+        is_root = label.startswith("root")
+
+        if ahead > 0 and is_root:
+            rep.add("GIT", WARN, msg + f" — 未push {ahead}件。Actions は origin のコードで動くので、手元の修正はまだ毎朝の自動更新に入っていない")
+        elif ahead > 0:
+            rep.add("GIT", WARN, msg + f" — 未push {ahead}件。main への push はそのまま本番に出る (先に品質ゲート: --gates)")
         elif behind > 0:
-            rep.add("GIT", WARN, msg + " — origin が先行。pull を検討 (Actionsのbot commitの可能性)")
+            hint = "bot の毎朝の更新。作業前に `git -C StockFlow pull --rebase`" if not is_root else "`git pull --ff-only`"
+            rep.add("GIT", WARN, msg + f" — origin が {behind}件先行 ({hint})")
         else:
-            rep.add("GIT", OK if not crit_mod else WARN, msg + (f" — 基幹ファイル未コミット: {', '.join(crit_mod)}" if crit_mod else ""))
-        if label.startswith("StockFlow") and dirty:
-            rep.add("GIT", WARN, f"StockFlow に未コミット変更 {len(dirty)}件 — 06:00 の自動commit+pushが作業中状態を拾う危険 (feedback-local-daily-task-autopush)")
+            crit_mod = [f for f in critical_files if any(p.endswith(f) for p in paths)]
+            rep.add("GIT", OK if not crit_mod else WARN,
+                    msg + (f" — 基幹ファイルが未コミット: {', '.join(crit_mod)}" if crit_mod else ""))
+
+        if not is_root:
+            data_dirty = [p for p in paths if p.startswith("frontend/public/data")]
+            if data_dirty:
+                rep.add("GIT", WARN, f"StockFlow の public/data に手元の変更 {len(data_dirty)}件 — bot も毎朝 public/data を push するので、"
+                        "これを commit すると衝突・巻き戻しの元。手元で daily_update を回した結果なら中身を確認して push、不要なら破棄")
 
 
 # ===========================================================================
-# 4. GitHub Actions
+# 4. SCHEDULE (この Mac の launchd)
 # ===========================================================================
-def check_actions(rep: Report) -> None:
-    gh = shutil.which("gh")
-    if not gh:
-        rep.add("ACTIONS", WARN, "gh CLI 未導入のため Actions の成否を確認できない → `winget install GitHub.cli` 後 `gh auth login` (クラウド日次の死活監視に必須)")
+def check_schedule(rep: Report) -> None:
+    if sys.platform != "darwin":
+        rep.add("SCHEDULE", OK, "(macOS 以外のため省略)")
         return
-    rc, out = run([gh, "run", "list", "--repo", "fGafarm/LLM-Project", "--workflow", "daily-update.yml",
-                   "--limit", "3", "--json", "conclusion,status,createdAt"], timeout=45)
-    if rc != 0:
-        rep.add("ACTIONS", WARN, f"gh run list 失敗 (認証切れ?): {out.strip()[:120]}")
+    rc, out = run(["launchctl", "list"], timeout=15)
+    jobs = []
+    for line in out.splitlines():
+        cols = line.split("\t")
+        if len(cols) == 3 and cols[2].startswith("com.kinmyaku."):
+            jobs.append(cols)
+    if not jobs:
+        rep.add("SCHEDULE", OK, "launchd の定期ジョブは未登録 (毎日の更新は Actions が担当するので必須ではない。週次監査を自動化するなら ops/README.md)")
         return
-    try:
-        runs = json.loads(out)
-    except json.JSONDecodeError:
-        rep.add("ACTIONS", WARN, "gh の出力を解析できない")
-        return
-    if not runs:
-        rep.add("ACTIONS", WARN, "daily-update.yml の実行履歴が無い (cron未発火/ワークフロー無効)")
-        return
-    latest = runs[0]
-    concl = latest.get("conclusion") or latest.get("status")
-    when = (latest.get("createdAt") or "")[:16].replace("T", " ")
-    fails = sum(1 for r in runs if r.get("conclusion") == "failure")
-    if concl == "success":
-        rep.add("ACTIONS", OK, f"直近run success ({when} UTC), 直近3回中失敗{fails}")
+    for pid, last_exit, label in jobs:
+        if last_exit in ("0", "-"):
+            rep.add("SCHEDULE", OK, f"{label}: 登録済み (前回の終了コード {last_exit}{', 実行中' if pid != '-' else ''})")
+        else:
+            rep.add("SCHEDULE", WARN, f"{label}: 前回の終了コード {last_exit} — logs/ の該当ログを確認")
+
+
+# ===========================================================================
+# 5. HYGIENE (秘密情報)
+# ===========================================================================
+def check_hygiene(rep: Report) -> None:
+    problems = []
+    for repo, rel in ((PROJECT_ROOT, "backend/.env"), (PROJECT_ROOT, "backend/keys"),
+                      (PROJECT_ROOT, "financial_analysis_system/credentials.json"),
+                      (STOCKFLOW_ROOT, ".wrangler")):
+        if not (repo / ".git").exists():
+            continue
+        rc, tracked = run(["git", "-C", str(repo), "ls-files", "--", rel])
+        if tracked.strip():
+            problems.append(f"{rel} が git 管理下にある (`git rm -r --cached {rel}` で外し、中の鍵を作り直す)")
+        elif (repo / rel).exists():
+            rc, _ = run(["git", "-C", str(repo), "check-ignore", "-q", rel])
+            if rc != 0:
+                problems.append(f"{rel} が .gitignore されていない (誤 commit の危険)")
+    if problems:
+        rep.add("HYGIENE", CRIT, "秘密情報の扱い: " + " / ".join(problems) + "。LLM-Project は公開リポ")
     else:
-        rep.add("ACTIONS", CRIT, f"直近run = {concl} ({when} UTC) — クラウド日次が失敗中。gh run view --log で原因確認")
+        rep.add("HYGIENE", OK, "秘密情報 (backend/.env・backend/keys・credentials.json・.wrangler) は git 管理外")
 
 
 # ===========================================================================
-# 5. LOGS
+# 6-9. 手元 (--local)
 # ===========================================================================
+def check_mount(rep: Report) -> None:
+    if not PDF_ROOT.exists():
+        rep.add("MOUNT", CRIT, f"pdf_xbrl が無い: {PDF_ROOT} — 外付け SSD から戻す (ops/restore_from_ssd.sh) か、環境変数 PDF_ROOT で場所を指定")
+    else:
+        years = sorted(p.name for p in PDF_ROOT.glob("20*") if p.is_dir())
+        if not years:
+            rep.add("MOUNT", CRIT, f"pdf_xbrl 配下に年フォルダが無い (中身が空): {PDF_ROOT}")
+        else:
+            rep.add("MOUNT", OK, f"pdf_xbrl OK (年フォルダ {years[0]}..{years[-1]})")
+    if not XBRL_STORE.is_dir():
+        rep.add("MOUNT", CRIT, f"正史 xbrl_store が無い: {XBRL_STORE}")
+    else:
+        n = sum(1 for p in XBRL_STORE.iterdir() if p.is_dir())
+        rep.add("MOUNT", OK if n > 3000 else WARN, f"正史 xbrl_store: {n:,} 企業フォルダ" + ("" if n > 3000 else " (少なすぎ — store 破損の疑い)"))
+
+
 def check_logs(rep: Report) -> None:
     logs = sorted(LOG_DIR.glob("daily_update_*.log"))
     if not logs:
-        rep.add("LOGS", WARN, f"daily_update ログが無い: {LOG_DIR}")
+        rep.add("LOGS", OK, f"手元の daily_update ログなし ({LOG_DIR})。毎日の更新は Actions のログ (gh run view --log)")
         return
     latest = logs[-1]
     m = re.search(r"(\d{8})", latest.name)
@@ -205,82 +374,67 @@ def check_logs(rep: Report) -> None:
     text = latest.read_text(encoding="utf-8", errors="replace")
     n_err = text.count("[ERROR]")
     complete = "Pipeline complete" in text
-    msg = f"最新ログ {latest.name} (対象日から{age_days}日経過, ERROR {n_err}件, complete={'有' if complete else '無'})"
-    if age_days > 3:
-        rep.add("LOGS", CRIT, msg + " — 3日以上パイプラインが走っていない (ローカル・手動とも)。サイレント死の疑い")
-    elif n_err > 0 or not complete:
-        rep.add("LOGS", WARN, msg + f" — `python -c` 等で {latest.name} の ERROR 行を確認")
+    msg = f"手元の最新ログ {latest.name} ({age_days}日前, ERROR {n_err}件, 完走={'有' if complete else '無'})"
+    if n_err > 0 or not complete:
+        rep.add("LOGS", WARN, msg + f" — logs/{latest.name} の [ERROR] 行を確認")
     else:
         rep.add("LOGS", OK, msg)
 
 
-# ===========================================================================
-# 6. DATA freshness
-# ===========================================================================
 def check_data(rep: Report) -> None:
     now = datetime.now()
     if XBRL_STORE.is_dir():
         newest = 0.0
         for d in XBRL_STORE.iterdir():
             try:
-                mt = d.stat().st_mtime
-                if mt > newest:
-                    newest = mt
+                newest = max(newest, d.stat().st_mtime)
             except OSError:
                 continue
-        age_h = (now - datetime.fromtimestamp(newest)).total_seconds() / 3600 if newest else 9999
-        # 週末は提出が無いので3日 (72h+α) までは正常扱い
-        status = OK if age_h < 96 else (WARN if age_h < 168 else CRIT)
-        rep.add("DATA", status, f"xbrl_store 最終更新: {age_h/24:.1f}日前" + ("" if status == OK else " — 取込が止まっている疑い (yuho_audit で突合を)"))
-    for f, label in ((FRONTEND_DATA / "index.json", "frontend index.json"),
-                     (FRONTEND_DATA / "metrics_summary.json", "metrics_summary.json")):
+        age_d = (now - datetime.fromtimestamp(newest)).total_seconds() / 86400 if newest else 9999
+        # 毎日の更新は Actions 側の store (R2 snapshot) に入る。手元が古いのは異常ではないが、
+        # 手元で修復・監査をする前には最新化が要る
+        rep.add("DATA", OK if age_d < 7 else WARN, f"手元の xbrl_store 最終更新: {age_d:.1f}日前"
+                + ("" if age_d < 7 else " — Actions 側より古い可能性。手元で修復・監査をする前に最新化 (DAILY_UPDATE_CLOUD_SETUP.md)"))
+    for f, label in ((FRONTEND_DATA / "index.json", "public/data/index.json"),
+                     (FRONTEND_DATA / "metrics_summary.json", "public/data/metrics_summary.json")):
         if not f.exists():
-            rep.add("DATA", CRIT, f"{label} が存在しない: {f}")
+            rep.add("DATA", CRIT, f"{label} が無い: {f}")
             continue
-        age_h = (now - datetime.fromtimestamp(f.stat().st_mtime)).total_seconds() / 3600
-        status = OK if age_h < 96 else (WARN if age_h < 168 else CRIT)
-        rep.add("DATA", status, f"{label} 最終更新: {age_h/24:.1f}日前" + ("" if status == OK else " — 再生成が止まっている疑い"))
+        age_d = (now - datetime.fromtimestamp(f.stat().st_mtime)).total_seconds() / 86400
+        rep.add("DATA", OK, f"手元の {label} 最終更新: {age_d:.1f}日前 (本番の鮮度は SITE を参照)")
 
 
-# ===========================================================================
-# 7. AUDITS (前回結果の読取り / --audit で実走)
-# ===========================================================================
 def check_audits(rep: Report, run_audits: bool) -> None:
     last = LOG_DIR / "yuho_audit_last.json"
     if last.exists():
         try:
             j = json.loads(last.read_text(encoding="utf-8"))
             ran = j.get("ran_at", "?")
-            # 監査の鮮度: 前回PASSでも96時間 (週末考慮) 実行が無ければ「監査していない」と同じ
-            stale_run = True
-            try:
-                stale_run = (datetime.now() - datetime.fromisoformat(ran)).total_seconds() > 96 * 3600
-            except (ValueError, TypeError):
-                pass
-            if stale_run:
-                rep.add("AUDITS", WARN, f"yuho_audit の前回実行が古い ({ran}) — 監査が回っていない。python yuho_audit.py --days 7 を実行")
-            elif j.get("status") == "PASS":
-                rep.add("AUDITS", OK, f"yuho_audit 前回PASS ({ran})")
-            elif j.get("status") == "ENV_ERROR":
-                rep.add("AUDITS", CRIT, f"yuho_audit 前回=環境エラー ({ran}): {'; '.join(j.get('problems', [])[:2])}")
+            st = j.get("status")
+            note = "(毎日の監査は Actions の最終ステップ。ここは手元で実行した分)"
+            if st == "PASS":
+                rep.add("AUDITS", OK, f"手元の yuho_audit 前回 PASS ({ran}) {note}")
+            elif st == "ENV_ERROR":
+                rep.add("AUDITS", WARN, f"手元の yuho_audit 前回=環境エラー ({ran}): {'; '.join(j.get('problems', [])[:2])}")
             else:
-                rep.add("AUDITS", WARN, f"yuho_audit 前回{j.get('status')} ({ran}): 欠落{j.get('hard_fail')}件 STALE{j.get('stale')}件 → python yuho_audit.py --days 7 で再確認")
+                rep.add("AUDITS", WARN, f"手元の yuho_audit 前回 {st} ({ran}): 欠落{j.get('hard_fail')}件 STALE{j.get('stale')}件 {note}")
         except (json.JSONDecodeError, OSError):
-            rep.add("AUDITS", WARN, "yuho_audit_last.json が読めない")
+            rep.add("AUDITS", WARN, "logs/yuho_audit_last.json が読めない")
     else:
-        rep.add("AUDITS", WARN, "yuho_audit の実行記録なし → python yuho_audit.py --days 7 を一度実行")
+        rep.add("AUDITS", OK, "手元の yuho_audit 実行記録なし (毎日の監査は Actions 側)")
 
     if run_audits:
+        # 手元の store に対する監査。手元が Actions 側より古いと欠落・STALE が出る (DATA の鮮度も見ること)
         rc, out = run([PYTHON, str(PROJECT_ROOT / "yuho_audit.py"), "--days", "3", "--strict"], cwd=PROJECT_ROOT, timeout=900)
         tail = " / ".join(out.strip().splitlines()[-2:])
-        rep.add("AUDITS", OK if rc == 0 else (CRIT if rc == 2 else WARN), f"yuho_audit --days 3 実走: rc={rc} {tail[:160]}")
+        rep.add("AUDITS", OK if rc == 0 else (CRIT if rc == 2 else WARN), f"yuho_audit --days 3 を手元で実走: rc={rc} {tail[:160]}")
         rc, out = run([PYTHON, str(PROJECT_ROOT / "tanshin_audit.py"), "--days", "2", "--strict"], cwd=PROJECT_ROOT, timeout=900)
         tail = " / ".join(out.strip().splitlines()[-2:])
-        rep.add("AUDITS", OK if rc == 0 else WARN, f"tanshin_audit --days 2 実走: rc={rc} {tail[:160]}")
+        rep.add("AUDITS", OK if rc == 0 else WARN, f"tanshin_audit --days 2 を手元で実走: rc={rc} {tail[:160]}")
 
 
 # ===========================================================================
-# 8. GATES (--gates)
+# GATES (--gates)
 # ===========================================================================
 def check_gates(rep: Report) -> None:
     scripts_dir = STOCKFLOW_ROOT / "frontend" / "scripts"
@@ -291,57 +445,48 @@ def check_gates(rep: Report) -> None:
             continue
         rc, out = run([PYTHON, str(s)], cwd=STOCKFLOW_ROOT / "frontend", timeout=600)
         tail = out.strip().splitlines()[-1] if out.strip() else ""
-        rep.add("GATES", OK if rc == 0 else CRIT, f"{name}: {'PASS' if rc == 0 else 'FAIL'} {tail[:120]}")
+        rep.add("GATES", OK if rc == 0 else CRIT, f"{name} (手元の checkout): {'PASS' if rc == 0 else 'FAIL'} {tail[:120]}")
     out_dir = STOCKFLOW_ROOT / "frontend" / "out"
     if out_dir.is_dir():
         rc, out = run([PYTHON, str(scripts_dir / "audit_meta.py")], cwd=STOCKFLOW_ROOT / "frontend", timeout=600)
         tail = out.strip().splitlines()[-1] if out.strip() else ""
         rep.add("GATES", OK if rc == 0 else CRIT, f"audit_meta.py: {'PASS' if rc == 0 else 'FAIL'} {tail[:120]}")
     else:
-        rep.add("GATES", OK, "audit_meta.py: skip (out/ 未ビルド — ビルド後に実行)")
-
-
-# ===========================================================================
-# 9. HYGIENE
-# ===========================================================================
-def check_hygiene(rep: Report) -> None:
-    cred = PROJECT_ROOT / "financial_analysis_system" / "credentials.json"
-    if cred.exists():
-        rc, _ = run(["git", "-C", str(PROJECT_ROOT), "check-ignore", "-q", str(cred)])
-        if rc != 0:
-            rep.add("HYGIENE", CRIT, "financial_analysis_system/credentials.json が gitignore されていない — 誤commitで秘密情報流出の危険。.gitignore に追加を")
-        else:
-            rep.add("HYGIENE", OK, "credentials.json は gitignore 済み")
-    for nul in (PROJECT_ROOT / "nul", PROJECT_ROOT / "financial_analysis_system" / "nul"):
-        if nul.exists():
-            rep.add("HYGIENE", WARN, f"リダイレクト残骸 `{nul.relative_to(PROJECT_ROOT)}` が存在 (削除推奨: PowerShellで Remove-Item)")
+        rep.add("GATES", OK, "audit_meta.py: 省略 (out/ 未ビルド — npm run build の後に実行)")
 
 
 # ===========================================================================
 # Main
 # ===========================================================================
 def main() -> int:
-    ap = argparse.ArgumentParser(description="kinmyakucode pipeline health check")
-    ap.add_argument("--fast", action="store_true", help="git fetch を省略")
-    ap.add_argument("--audit", action="store_true", help="tanshin/yuho audit を実走 (ネットワーク)")
+    ap = argparse.ArgumentParser(description="kinmyakucode pipeline health check (Mac + GitHub Actions)")
+    ap.add_argument("--fast", action="store_true", help="ネットワークなし (git fetch・GitHub 参照を省略)")
+    ap.add_argument("--local", action="store_true", help="手元の pdf_xbrl・store・ログ・監査記録も見る")
+    ap.add_argument("--audit", action="store_true", help="yuho/tanshin audit を手元の store に対して実走 (--local を含む)")
     ap.add_argument("--gates", action="store_true", help="品質ゲートを実走")
-    ap.add_argument("--full", action="store_true", help="--audit --gates 両方")
-    ap.add_argument("--json", dest="json_out", action="store_true", help="JSON出力")
+    ap.add_argument("--full", action="store_true", help="--local --audit --gates すべて")
+    ap.add_argument("--json", dest="json_out", action="store_true", help="JSON 出力")
     args = ap.parse_args()
     if args.full:
-        args.audit = args.gates = True
+        args.local = args.audit = args.gates = True
+    if args.audit:
+        args.local = True
 
     rep = Report()
-    check_mount(rep)
-    check_task(rep)
-    check_git(rep, do_fetch=not args.fast)
-    check_actions(rep)
-    check_logs(rep)
-    check_data(rep)
-    check_audits(rep, run_audits=args.audit)
+    if not args.fast:
+        fetch_all()
+    check_actions(rep, offline=args.fast)
+    check_site(rep, offline=args.fast)
+    check_git(rep)
+    check_schedule(rep)
+    check_hygiene(rep)
+    if args.local:
+        check_mount(rep)
+        check_logs(rep)
+        check_data(rep)
+        check_audits(rep, run_audits=args.audit)
     if args.gates:
         check_gates(rep)
-    check_hygiene(rep)
 
     if args.json_out:
         print(json.dumps({"ran_at": datetime.now().isoformat(timespec="seconds"),
@@ -358,9 +503,13 @@ def main() -> int:
         print(f"  {icons[s['status']]} {s['message']}")
     n_warn = sum(1 for s in rep.sections if s["status"] == WARN)
     n_crit = sum(1 for s in rep.sections if s["status"] == CRIT)
-    print(f"\n=== 結果: {'✅ ALL GREEN' if rep.worst == 0 else ('⚠️ WARN ' + str(n_warn) + '件' if rep.worst == 1 else '🚨 CRITICAL ' + str(n_crit) + '件 / WARN ' + str(n_warn) + '件')} ===")
+    verdict = ("ALL GREEN" if rep.worst == 0 else
+               f"WARN {n_warn}件" if rep.worst == 1 else f"CRITICAL {n_crit}件 / WARN {n_warn}件")
+    print(f"\n=== 結果: {verdict} ===")
+    if not args.local:
+        print("(手元の store・ログは見ていません。手元でパイプラインを動かしたときは --local)")
     if rep.worst > 0:
-        print("対処手順: OPS.md の該当セクションを参照 (Claude Code なら /daily-ops で診断+対処案まで出ます)")
+        print("対処: OPS.md §2 の表を参照")
     return rep.worst
 
 

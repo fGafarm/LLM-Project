@@ -1,7 +1,7 @@
 """
 【役割】revenue 欠損行を raw_tags から補完する修復ツール
 【呼び出し元】手動 (保険業の売上定義が決まったら再利用予定)
-【状態】要Mac対応 (C: パス固定のため Mac では0件処理で黙って終わる)。一覧: financial_analysis_system/README.md
+【状態】手動ツール。Mac 対応済み (2026-12-05 にリポ相対・環境変数化)。一覧: financial_analysis_system/README.md
 
 xbrl_store の年次/四半期 .json で revenue=None のものを raw_tags から再抽出。
 追加した IFRS/業界別タグ (OperatingRevenue1, InsuranceRevenue, etc.) を反映。
@@ -11,11 +11,12 @@ xbrl_store の年次/四半期 .json で revenue=None のものを raw_tags か�
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
-ROOT = Path(r"C:/Users/shun nabeno/Desktop/Local LLM Project")
-XBRL_STORE = ROOT / "financial_analysis_system" / "xbrl_store"
+ROOT = Path(os.environ.get("PROJECT_ROOT") or Path(__file__).resolve().parent.parent)
+XBRL_STORE = Path(os.environ.get("XBRL_STORE") or (ROOT / "financial_analysis_system" / "xbrl_store"))
 
 # extractorのFALLBACK_TAGSから revenue 欄をimport
 sys.path.insert(0, str(ROOT / "financial_analysis_system"))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """【役割】半期の値が年度ファイルに混入した企業を検出・改名。結果JSONは generate_all_companies がブロックリストとして読む
 【呼び出し元】手動 (抽出ロジック変更後)
-【状態】手動ツール。注意: 既定の store パスが誤り → 必ず `--store financial_analysis_system/xbrl_store` を付ける。一覧: financial_analysis_system/README.md
+【状態】手動ツール。既定の store は正史 (2026-12-05 修正)。注意: --apply なしでも interim_contamination_report.json (git 管理・generate_all_companies が読む) を書き換える。一覧: financial_analysis_system/README.md
 
 S0 T4: 半期報告書由来のデータが年度ファイル {year}.json として混入した企業を検出・修復する.
 
@@ -24,11 +24,13 @@ source_file は「訂正有報」名だが中身は中間期6ヶ月)。年度売
 """
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
-STORE = Path(__file__).resolve().parent.parent / "xbrl_store"
+# 正本 store (旧既定は存在しない ../xbrl_store を指していた)
+STORE = Path(os.environ.get("XBRL_STORE") or (Path(__file__).resolve().parent / "xbrl_store"))
 YEARS = (2025, 2026, 2027)
 
 RE_CTX = re.compile(r'"context":\s*"([A-Za-z0-9_]+)"')
