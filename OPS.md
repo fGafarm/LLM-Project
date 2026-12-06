@@ -155,7 +155,15 @@ cd ~/dev/kinmyaku
 - [ ] `public/sitemap.xml` は sitemap 0〜7 を列挙しているが、`sitemap.ts` が作るのは 0〜4 (5〜7 は 404 の疑い)
 - [ ] en/es の辞書の二重管理のずれ (`src/dictionaries` と `public/locales`)。企業別掲示板を公開する前に同期と、privacy/terms への投稿条項が必要
 - [ ] **日本企業の 2025年レポート18件が台湾企業で上書きされている** (6861 キーエンス→睿生光電、6902 デンソー→GOGOLOOK、6645 オムロン、6753 シャープ、1802 大林組 など)。`public/data/reports/{code}_{year}.json` を日本と台湾 (generate_us_tw_companies.py) で共用しているため。2026-03-16 の台湾追加から。台湾側のファイル名を分ける修正が必要
+- [ ] `/salary` (年収比較) は本番で空表示のまま、2026-07-20 から検索エンジンの登録対象。generate_salary_data.py で作れる (入力は Mac にある) が未実行
 - [ ] R2 の旧 2026.json 617件の削除 / Search Console 再クロール / AdSense 再申請 (S0 T9)
+
+**自動更新の設計**
+- [ ] CI (Actions) が毎日更新した store を Mac へ取り込む手順が無い。Mac から snapshot-upload すると CI の更新を古い版で巻き戻せる (REFUSED はファイル数の減少しか見ない)。「書き手は CI だけ。Mac で直すときは先に snapshot-download で最新を取り込む」を決めてから運用を始める
+- [ ] 半期報告書から作った `{年}_Q2.json` 7,119件 (2024〜2027年) は quarter 欄が無い。サイト生成はファイル名で分けるので影響なし。欄で判定するツールは半期を通期と取り違える (X の indicator_card は 2026-12-06 に修正)
+
+**X 運用**
+- [ ] X の自動化ルールは「サイトをスクリプトで操作する自動化」を禁止 (永久凍結もありうる)。今の予約ツール (Playwright で x.com を操作) はこれに当たる。続けるか、手で予約するか、公式 API (従量課金) に作り替えるかの判断が必要 (.claude/skills/x-daily)
 
 **Mac 環境**
 - [x] 米国の SEC 生データ (`us_financial_analysis/edgar_data/`) は 2026-12-06 に SSD から取込済み。ただし中身は 2026-03-07 時点 → 米国企業を更新するときは SEC から取り直す
