@@ -13,7 +13,7 @@
 - Actions が動かすのは **origin/main のコード**。手元で直しても push するまで毎朝の更新には入らない。
 - 本番サイトに出るのは **kinmyakucode (StockFlow) の main に push されたもの**。bot が毎朝 `frontend/public/data/` を push する。
 - **Mac の役割**: raw_tags (XBRL の全タグ原本) の正本を持つ / 長期停止からの追い付き実行 / 年1回などの手動ツール / SSD バックアップ。
-- **正史 store** = `financial_analysis_system/xbrl_store`。**配当性向は %値で格納 (×100 厳禁)**。社名ゆれでフォルダが二重の会社がある → **必ず証券コードで探す**。
+- **正史 store** = `financial_analysis_system/xbrl_store`。**配当性向は %値で格納 (×100 厳禁)**。同じ証券コードのフォルダが複数あるのが普通 (有報抽出は EDINET 名「株式会社〇〇」、短信抽出は TDnet 名「〇〇」で作る。3,921社中3,251社。社名変更の新旧も) → **読む側は必ず証券コード単位で全フォルダを束ねる**。1フォルダずつ処理して上書きすると、後のフォルダが勝って四半期が消えたり年度の数字がずれる (2026-12-11 発覚・generate_all_companies で修正)。
 - 半期の会計年度は **期首 + 1年 - 1日** で決める (periodEnd は版で揺れる)。保存先は `{年度末の年}_Q2.json`。
 
 ## 1. 毎日の自動更新 (GitHub Actions)
@@ -136,9 +136,11 @@ cd ~/dev/kinmyaku
 - [ ] 初回 snapshot-upload (手順4)。**Mac 側の追い付きと yuho_audit の欠落確認を済ませてから**
 - [ ] 手元の yuho_audit が FAIL (2026-12-05: 欠落4件・STALE 2件)。upload 前に解消する
 - [ ] 本番サイトのデータは 2026-07-13 のまま。StockFlow に手元の public/data 変更 約3,660件 (追い付き実行の結果)
+- [ ] **公開中のサイトに数字の誤り (2026-12-11 発覚)**: 204社で年度の数字が隣の年度の値 (多くは 2025年度に 2026年度の値)、54社に隣の年度を丸写しした架空の年度行。原因は generate_all_companies.py が同じ証券コードのフォルダを1つずつ処理し、年度ファイルの無い年を前後の年度で埋めていたこと。修正済み (証券コード単位で束ねる・前後年度での上書き廃止・丸写し行は LLM 文が無く売上が隣と一致するものだけ削除・store に無い四半期は既存行を残す)。**公開 (push) で直る**
+- [x] 追い付き後の手元で 139社の四半期が縮む → 上と同じ原因。修正後は公開版より減る会社 0 (7442 は store 未回収のため公開版の行を保持)
 
 **データ**
-- [ ] 短信の取りこぼし: EDINET 対象が0件の日に daily_update.py が短信 (Step T/T2) まで飛ばす。2026-12-01〜02 の短信 11件 (TDnet で回収できるのは 2027-01 初旬まで)
+- [x] 短信の取りこぼし: EDINET 対象が0件の日に daily_update.py が短信 (Step T/T2) まで飛ばしていた → 2026-12-11 修正 (0件の日も Step T へ進む)。12/1〜10 を Mac で取り戻し
 - [ ] 過去の半期ファイル 2024/2025_Q2 に、会計年度が1年ずれた疑い約340件 (未処理)
 - [ ] 有報の全量カバレッジで STALE 449件 (訂正有報の年度振り分けの疑い)
 - [ ] 2026年度の134項目 (patch_comprehensive_tags) と `{年}_statements.json` (extract_all_statements) が未生成。日次に入っていない
@@ -169,6 +171,10 @@ cd ~/dev/kinmyaku
 - [x] 米国の SEC 生データ (`us_financial_analysis/edgar_data/`) は 2026-12-06 に SSD から取込済み。ただし中身は 2026-03-07 時点 → 米国企業を更新するときは SEC から取り直す
 - [x] LLM レポート (`financial_analysis_system/Report本番用/`、3,631社・15,017件) を 2026-12-06 に SSD から取込済み
 - [x] 分割 PDF (`pdf_split/`・旧 E:/PDF/本番用PDF分割、2015〜2025年・3,862社・約217万ファイル) を 2026-12-06 に SSD から取込済み。extract_company_data.py は Mac で動作確認済み。分割は 2026-01 時点で止まっている (分割ツール `PDF_Getter/` は Windows 版のまま)
-- [x] X 投稿ツール (`StockFlow/x_auto_poster/`)・`PDF_Getter/`・Claude のスキル (`.claude/`) も 2026-12-06 に取込済み。**この Mac の手元が正本** (SSD にしか無い kinmyaku のファイルは0件を確認)
+- [x] X 投稿ツール (`StockFlow/x_auto_poster/`)・`PDF_Getter/`・Claude のスキル (`.claude/`) も 2026-12-06 に取込済み。**この Mac の手元が正本** (2026-12-06 夜に SSD を全件・中身まで突合。下の 7442 だけが例外)
+- [ ] **7442 中山福の過去データが Mac に無い** (xbrl_store 約60件・pdf_xbrl 2015〜2026年 75件・fixed_assets_store 3件・pdf_split と Report本番用のフォルダ)。社名の「福」が互換漢字 (U+FA1B) で、macOS の NTFS ドライバはこの名前を一覧に出しても開けない。**rsync (macOS 標準の openrsync) はエラーを出さずに飛ばして終了コード 0** を返したため取込で抜けた。サイトの 7442.json は Windows 時代の12年分を持つが、Mac や CI で全件再生成すると縮む。取り出しは root で生デバイスを読むしかない。手順: ① `python3.12 -m venv /tmp/ntfsvenv && /tmp/ntfsvenv/bin/pip install dissect.ntfs` ② `diskutil list` で SSD の番号を確かめ、`sudo /tmp/ntfsvenv/bin/python -I _windows_archive/ssd_audit_2026-12-06/scripts/recover_7442.py /dev/rdisk<N>s2 <作業用フォルダ>` (SSD は読むだけ) ③ `.venv/bin/python -I _windows_archive/ssd_audit_2026-12-06/scripts/place_7442.py <作業用フォルダ>` で検証し、問題なければ `--apply` で置き場へコピー (上書きしない)
+- [x] 旧 Windows のリポ直下にあった `xbrl_store/` (正史とは別のレガシー置き場・3,737社・11.7GB) は SSD に置いてきた。CWD 依存のバグで書かれた古い版で、正史に無いデータは0件、値は 7/12 修正前の営業利益 (経常利益の混入) のまま。**戻さない**
+- [x] SSD にしか無かった旧 Windows の置き土産 (X 用チャート画像 2.6万件・LLM レポートの旧版出力・Windows 最後の日次ログ・Mac 用に書き換える前のスキルと X ツール・Windows の Claude 会話記録・X 用動画・上場廃止企業の初期ダウンロードなど 33,521件・2.7GB) を 2026-12-06 に `_windows_archive/` へ集めた (git 管理外・バックアップ対象・運用では使わない。中身は `_windows_archive/README.md`、突合結果も同じ場所)。**7442 を取り出せば、kinmyaku の分で旧 SSD にしか無いものは無くなる** (上の旧 `xbrl_store/` とビルド生成物を除く)
+- 教訓: NTFS から Mac へのコピーは、終了コードではなく「コピー元の一覧の件数」と「コピー先の件数」を突き合わせて確かめる。読めない名前は一覧に出るので、一覧と stat の件数差で見つかる
 - [ ] SSD バックアップの初回 (ops/backup_to_ssd.sh)。raw_tags の控えは今この Mac にしかない。**旧 Windows の SSD (NTFS) は Mac から書き込めない**ので、APFS (暗号化) の SSD が別に要る
 - [ ] Mac のフォルダ名は約4割が NFD (濁点が別の文字。xbrl_store 2,763社・pdf_xbrl 約12万件など)。Mac (APFS) では同じ名前として扱われ問題ないが、Linux の CI と R2 では別名になる。r2_sync.py は 2026-12-06 から NFC に揃えて上げる。フォルダ名から社名を取るツールを新しく書くときは `unicodedata.normalize("NFC", ...)` を通す

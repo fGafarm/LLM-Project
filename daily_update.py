@@ -1,7 +1,7 @@
 """
 【役割】日次パイプラインの本体。EDINET(有報・半期)とTDnet(短信)を取得 → xbrl_store → サイト用JSON → 監査まで一括実行
 【呼び出し元】.github/workflows/daily-update.yml (毎朝06:00 JST) / 手動 `--days N --no-push`
-【状態】稼働中。既知の不具合: EDINET対象0件の日は短信(Step T/T2)まで飛ばす。一覧: README.md / 全体図: ARCHITECTURE.md
+【状態】稼働中。一覧: README.md / 全体図: ARCHITECTURE.md
 
 Daily EDINET + TDnet → Extract → Hidden Assets → Frontend → Deploy パイプライン
 
@@ -774,45 +774,48 @@ def main():
         log.info("Step 1: Fetch EDINET documents")
         docs = fetch_documents(date_str, api_key, industry_map, log)
         run_stats["edinet_docs"] += len(docs)
+        new_count = 0
+        extracted: list = []
+        affected: list = []
         if not docs:
-            log.info("No target documents. Done.")
-            continue
+            # 有報・半期が0件の日も短信 (Step T/T2) は必ず取りに行く。旧実装はここで continue しており、
+            # EDINET 0件の日の短信を丸ごと取りこぼしていた (2026-12-01〜02 の 11件)
+            log.info("No target EDINET documents. 短信 (Step T) へ進む")
+        else:
+            # Step 2: Download
+            log.info(f"Step 2: Download {len(docs)} reports")
+            downloaded = download_reports(docs, api_key, log)
+            new_count = sum(1 for d in downloaded if not d.get("skipped"))
+            log.info(f"  Downloaded: {new_count} new, {len(downloaded) - new_count} skipped")
+            run_stats["downloaded_new"] += new_count
 
-        # Step 2: Download
-        log.info(f"Step 2: Download {len(docs)} reports")
-        downloaded = download_reports(docs, api_key, log)
-        new_count = sum(1 for d in downloaded if not d.get("skipped"))
-        log.info(f"  Downloaded: {new_count} new, {len(downloaded) - new_count} skipped")
-        run_stats["downloaded_new"] += new_count
+            # Step 2b: Extract XBRL financial data (新規 ZIP のみ年度単位で再抽出)
+            if new_count > 0:
+                log.info("Step 2b: Extract XBRL financial data")
+                years_extracted, years_failed = extract_xbrl_for(downloaded, log)
+                if years_failed:
+                    run_stats["extract_failed"] |= years_failed
+                    log.error(f"  XBRL extract FAILED for years: {sorted(years_failed)}")
+                if years_extracted:
+                    all_affected.append("__xbrl_changed__")  # marker for full regen
+                    run_stats["years_extracted"] |= years_extracted
+                    log.info(f"  XBRL years extracted: {sorted(years_extracted)}")
 
-        # Step 2b: Extract XBRL financial data (新規 ZIP のみ年度単位で再抽出)
-        if new_count > 0:
-            log.info("Step 2b: Extract XBRL financial data")
-            years_extracted, years_failed = extract_xbrl_for(downloaded, log)
-            if years_failed:
-                run_stats["extract_failed"] |= years_failed
-                log.error(f"  XBRL extract FAILED for years: {sorted(years_failed)}")
-            if years_extracted:
-                all_affected.append("__xbrl_changed__")  # marker for full regen
-                run_stats["years_extracted"] |= years_extracted
-                log.info(f"  XBRL years extracted: {sorted(years_extracted)}")
+            # Step 3: Extract
+            log.info("Step 3: Extract facilities")
+            extracted = extract_facilities_for(downloaded, industry_map, log)
+            log.info(f"  Extracted: {len(extracted)} companies")
+            run_stats["facilities"] += len(extracted)
 
-        # Step 3: Extract
-        log.info("Step 3: Extract facilities")
-        extracted = extract_facilities_for(downloaded, industry_map, log)
-        log.info(f"  Extracted: {len(extracted)} companies")
-        run_stats["facilities"] += len(extracted)
+            # Step 4-5: Calculate hidden assets + integrate (if any extracted)
+            if extracted:
+                log.info("Step 4: Calculate hidden assets")
+                affected = calculate_hidden_assets_for(extracted, log)
+                log.info(f"  Calculated: {len(affected)} companies")
+                all_affected.extend(affected)
 
-        # Step 4-5: Calculate hidden assets + integrate (if any extracted)
-        affected = []
-        if extracted:
-            log.info("Step 4: Calculate hidden assets")
-            affected = calculate_hidden_assets_for(extracted, log)
-            log.info(f"  Calculated: {len(affected)} companies")
-            all_affected.extend(affected)
-
-            log.info("Step 5: Integrate frontend JSONs")
-            integrate_frontend(affected, log)
+                log.info("Step 5: Integrate frontend JSONs")
+                integrate_frontend(affected, log)
 
         # Step T: TDnet 短信ダウンロード (PDF + XBRL ZIP)
         log.info("Step T: Download TDnet 短信 (PDF + Summary XBRL)")
