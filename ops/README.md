@@ -5,7 +5,7 @@
 
 | ファイル | 役割 | 実行 | 旧 Windows 版 |
 |---|---|---|---|
-| `backup_to_ssd.sh` | git 管理外のデータ (xbrl_store・pdf_xbrl・含み資産・台湾/米国の store など)、`backend/.env`・`backend/keys`、Claude メモリを外付け SSD へ。追記型 (削除は同期しない) | 手動。SSD を挿したとき (月1回 + 大きな修復の前後) | `backup_to_ssd.ps1` |
+| `backup_to_ssd.sh` | git 管理外のデータ (xbrl_store・pdf_xbrl・含み資産・台湾/米国の store など)、`backend/.env`・`backend/keys`、ログ・`_windows_archive/`、Claude メモリと会話ログを外付け SSD へ。追記型 (削除は同期しない) | 手動。SSD を挿したとき (月1回 + 大きな修復の前後) | `backup_to_ssd.ps1` |
 | `restore_from_ssd.sh` | 上の逆。新しい Mac の準備・データ破損からの復旧。既定では手元の方が新しいファイルを上書きしない | 手動 | `restore_from_ssd.ps1` |
 | `weekly_audit.sh` | health_check (Actions・本番データ・git) + 品質ゲート + ログ整理。`--local` で手元の store の全量監査も | 手動、または launchd (日曜 09:00) | `weekly_audit.bat` |
 | `ops_auto_diag.sh` | health_check が異常のときだけ `claude -p` (読み取り専用) を起動し、診断を `logs/ops_advice.md` に保存 | launchd (毎日 07:30) に登録した場合のみ。**費用が発生する** | `ops_auto_diag.ps1` |

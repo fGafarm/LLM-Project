@@ -102,3 +102,6 @@ env/
 # OS
 .DS_Store
 Thumbs.db
+
+# 旧 Windows (〜2026-07) の置き土産。SSD を手放せるように集めた保管庫 (運用では使わない。中身は _windows_archive/README.md)
+/_windows_archive/

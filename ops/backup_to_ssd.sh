@@ -77,6 +77,8 @@ DIRS=(
   "StockFlow/x_auto_poster"                   # X 投稿ツール一式と短信 PDF (ir_tanshin/)。git 管理外で他に控えが無い
   "PDF_Getter"                                # 有報 PDF の章分割など (git 管理外)
   ".claude"                                   # このプロジェクトのスキル (/daily-ops など。git 管理外)
+  "logs"                                      # 日次更新・監査のログ (Windows 時代の分も含む。git 管理外)
+  "_windows_archive"                          # 旧 Windows の置き土産 (旧 SSD を手放すための保管庫。README あり)
 )
 FILES=(
   "backend/.env"                              # EDINET_API_KEY・Fudousan_API_KEY・SEC_CONTACT_EMAIL など
@@ -117,6 +119,15 @@ if [ -d "$MEM" ]; then
   rsync -a $DRY "$MEM/" "$DEST/_claude_memory/" >>"$LOG" 2>&1 || FAILED+=("_claude_memory")
 else
   echo "SKIP (Claude メモリが無い): $MEM" | tee -a "$LOG"
+fi
+# Claude Code の会話ログ (同じフォルダの <セッションID>.jsonl と、その下のサブエージェント記録)。
+# Mac 側は ~/.claude/settings.json の cleanupPeriodDays (3650日) で自動削除を止めている。
+# ここは追記型なので、Mac 側で消えてもバックアップには残る。
+SESS="$HOME/.claude/projects/$SLUG"
+if [ -d "$SESS" ]; then
+  echo ">> Claude 会話ログ ($SESS、memory を除く)" | tee -a "$LOG"
+  [ -z "$DRY" ] && mkdir -p "$DEST/_claude_sessions"
+  rsync -a $DRY --exclude "memory/" --exclude ".DS_Store" "$SESS/" "$DEST/_claude_sessions/" >>"$LOG" 2>&1 || FAILED+=("_claude_sessions")
 fi
 
 MINS=$(( ($(date +%s) - START) / 60 ))

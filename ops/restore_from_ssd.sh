@@ -58,6 +58,8 @@ DIRS=(
   "StockFlow/x_auto_poster"
   "PDF_Getter"
   ".claude"
+  "logs"
+  "_windows_archive"
 )
 FILES=(
   "backend/.env"
@@ -90,6 +92,13 @@ if [ -d "$SRC/_claude_memory" ]; then
   echo ">> Claude メモリ -> $MEM"
   [ -z "$DRY" ] && mkdir -p "$MEM"
   rsync -a $UPDATE $DRY "$SRC/_claude_memory/" "$MEM/" || FAILED+=("_claude_memory")
+fi
+# Claude 会話ログ: 同じく、この Mac のプロジェクトパスの下へ (claude --resume で開ける)
+if [ -d "$SRC/_claude_sessions" ]; then
+  SESS="$HOME/.claude/projects/$SLUG"
+  echo ">> Claude 会話ログ -> $SESS"
+  [ -z "$DRY" ] && mkdir -p "$SESS"
+  rsync -a $UPDATE $DRY "$SRC/_claude_sessions/" "$SESS/" || FAILED+=("_claude_sessions")
 fi
 
 MINS=$(( ($(date +%s) - START) / 60 ))
