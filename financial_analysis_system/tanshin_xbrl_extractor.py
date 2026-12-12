@@ -338,6 +338,11 @@ def extract_tanshin_data(zip_bytes: bytes) -> Optional[TanshinExtractResult]:
         # Only "Consolidated" results (skip NonConsolidatedMember unless solo company)
         if "NonConsolidatedMember" in ctx and has_consolidated:
             continue
+        # 業績予想のレンジ (UpperMember=上限 / LowerMember=下限) は実績ではない。
+        # ForecastMember を含まないので、このままだと CurrentYear/CurrentAccumulated で「当期実績」に分類され、
+        # 文書の後ろにある上限値が実績を上書きしていた (2026-12-12 発覚: 215A の中間期売上に通期予想の上限 48,823百万円)
+        if "UpperMember" in ctx or "LowerMember" in ctx:
+            continue
         # Classify context
         if "ForecastMember" in ctx:
             kind = "forecast"

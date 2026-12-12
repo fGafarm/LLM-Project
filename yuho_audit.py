@@ -66,6 +66,8 @@ INTERIM_TYPES = {"160", "170"}
 KNOWN_UNEXTRACTABLE: set[str] = {
     "4875",  # メディシノバ・インク (US法人)
     "9257",  # YCPホールディングス (ケイマン法人、XBRLファイルなしを実測)
+    "7699",  # オムニ・プラス・システム (シンガポール法人 JDR、有報・半期とも ZIP に XBRL なし。2026-12-12 実測。数値は短信で取れている)
+    "1773",  # YTL コーポレーション・バーハッド (マレーシア法人、同上)
 }
 
 # 売上ゼロが正当な提出者 (臨床段階の創薬等、有報XBRLに収益系タグ自体が存在しないことを
@@ -98,8 +100,10 @@ def fetch_document_list(date_str: str, api_key: str, offline: bool) -> list[dict
     if cache_file.exists():
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
-            # 2026-12 以前のキャッシュは periodStart を持たず半期の年度を誤判定する → 再取得
-            if all("periodStart" in r for r in cached if r.get("docTypeCode") in ("160", "170")):
+            # 2026-12 以前のキャッシュは periodStart を持たず半期の年度を誤判定する → 再取得。
+            # fundCode (ファンドの報告書の判別) を持たない 2026-12-12 以前のキャッシュも再取得
+            if (all("periodStart" in r for r in cached if r.get("docTypeCode") in ("160", "170"))
+                    and all("fundCode" in r for r in cached)):
                 return cached
         except (json.JSONDecodeError, OSError):
             pass  # 壊れたキャッシュは再取得
@@ -128,7 +132,7 @@ def fetch_document_list(date_str: str, api_key: str, offline: bool) -> list[dict
     # 当日分は提出が続いている可能性があるためキャッシュしない (翌日以降に確定キャッシュ)。
     # キャッシュは対象docTypeの最小フィールドのみ (肥大防止)
     if date_str < datetime.now().strftime("%Y-%m-%d"):
-        slim = [{k: r.get(k) for k in ("docID", "secCode", "docTypeCode", "periodStart", "periodEnd", "filerName")}
+        slim = [{k: r.get(k) for k in ("docID", "secCode", "fundCode", "docTypeCode", "periodStart", "periodEnd", "filerName")}
                 for r in results if r.get("docTypeCode") in DOC_TYPES_TARGET]
         cache_file.write_text(json.dumps(slim, ensure_ascii=False), encoding="utf-8")
     return results
@@ -163,6 +167,10 @@ def expected_docs_for(date_str: str, results: list[dict], industry_map: dict) ->
     for r in results:
         doc_type = r.get("docTypeCode", "")
         if doc_type not in DOC_TYPES_TARGET:
+            continue
+        # 投資信託等の「特定有価証券」の報告書 (fundCode あり・ordinanceCode 030) は運用会社の証券コード付きで出る。
+        # 会社の決算として取り込むと store を汚す (2026-12-12 発覚: 8253 クレディセゾンにファンド G15497 の有報・半期)
+        if r.get("fundCode"):
             continue
         ticker = resolve_ticker(r.get("secCode") or "", industry_map)
         if not ticker or ticker in KNOWN_UNEXTRACTABLE:

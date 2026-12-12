@@ -130,6 +130,10 @@ def fetch_documents(date_str: str, api_key: str, industry_map: dict, log: loggin
         doc_type = r.get("docTypeCode", "")
         if doc_type not in DOC_TYPES_TARGET:
             continue
+        # 投資信託等の「特定有価証券」の報告書 (fundCode あり・ordinanceCode 030) は運用会社の証券コード付きで出る。
+        # 会社の決算として取り込むと store を汚す (2026-12-12 発覚: 8253 クレディセゾンにファンド G15497 の有報・半期)
+        if r.get("fundCode"):
+            continue
         sec_code = r.get("secCode") or ""
         if not sec_code or len(sec_code) < 4:
             continue

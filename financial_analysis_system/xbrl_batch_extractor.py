@@ -1391,6 +1391,24 @@ def _extract_with_lxml(xbrl_content: bytes, _allow_nonconsolidated: bool = False
             logger.info("  単体のみ提出者と判定 → NonConsolidatedコンテキストで再抽出を採用")
             return retry
 
+    # 連結 P/L なしの補完 (2026-12-12): 連結初年度で子会社を期末に取得した会社などは、連結は B/S だけで
+    # P/L が *_NonConsolidatedMember にしか無い (例: 9262 シルバーライフ 2026年7月期)。連結優先の抽出では
+    # P/L が全部空になるので、P/L のコア4項目が全滅のときだけ単体で再抽出し、空いている期間項目だけを埋める。
+    # B/S (INSTANT_FIELDS) は連結のまま触らない。
+    _PL_CORE = ('revenue', 'operating_income', 'ordinary_income', 'net_income')
+    if (not _allow_nonconsolidated
+            and all(extracted.get(k) is None for k in _PL_CORE)
+            and any('NonConsolidated' in c and 'Duration' in c and 'Prior' not in c for c in context_index)):
+        retry = _extract_with_lxml(xbrl_content, _allow_nonconsolidated=True)
+        if any(retry.get(k) is not None for k in _PL_CORE):
+            filled = [k for k, v in retry.items()
+                      if not k.startswith('_') and not k.endswith('_calc') and k not in INSTANT_FIELDS
+                      and v is not None and extracted.get(k) is None]
+            for k in filled:
+                extracted[k] = retry[k]
+            _calculate_derived_metrics(extracted, raw_tags)
+            logger.info(f"  連結 P/L なし → P/L {len(filled)} 項目を単体コンテキストで補完")
+
     return extracted
 
 
