@@ -9,7 +9,8 @@
 | `restore_from_ssd.sh` | 上の逆。新しい Mac の準備・データ破損からの復旧。既定では手元の方が新しいファイルを上書きしない | 手動 | `restore_from_ssd.ps1` |
 | `weekly_audit.sh` | health_check (Actions・本番データ・git) + 品質ゲート + ログ整理。`--local` で手元の store の全量監査も | 手動、または launchd (日曜 09:00) | `weekly_audit.bat` |
 | `ops_auto_diag.sh` | health_check が異常のときだけ `claude -p` (読み取り専用) を起動し、診断を `logs/ops_advice.md` に保存 | launchd (毎日 07:30) に登録した場合のみ。**費用が発生する** | `ops_auto_diag.ps1` |
-| `launchd/*.plist` | 上の2本を定期実行する launchd のテンプレート (`__PROJ__` を置き換えて使う) | 登録は任意 | タスク スケジューラ |
+| `trigger_daily_update.sh` | 毎朝の更新 (Actions) を Mac の gh で起動する。今日 (日本時間) すでに成功・実行中なら何もしない。`--dry-run` で判定だけ | launchd (06:05・09:30・13:00)。**2026-12-12 登録済み** | — |
+| `launchd/*.plist` | 上のスクリプトを定期実行する launchd のテンプレート (`__PROJ__` を置き換えて使う) | 登録は任意 (trigger-daily は登録済み) | タスク スケジューラ |
 
 ## バックアップ (外付け SSD)
 
@@ -45,7 +46,7 @@ Mac がスリープ中だった場合は、起きたときに実行されます�
 
 ```bash
 cd ~/dev/kinmyaku
-JOB=com.kinmyaku.weekly-audit        # 自動診断なら com.kinmyaku.ops-diag (claude CLI が PATH に必要・費用あり)
+JOB=com.kinmyaku.weekly-audit        # 自動診断なら com.kinmyaku.ops-diag (claude CLI が PATH に必要・費用あり) / 毎朝の起動なら com.kinmyaku.trigger-daily
 sed "s#__PROJ__#$(pwd)#g" ops/launchd/$JOB.plist > ~/Library/LaunchAgents/$JOB.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/$JOB.plist
 launchctl list | grep kinmyaku                       # 登録の確認 (health_check の SCHEDULE にも出る)
@@ -56,4 +57,4 @@ launchctl bootout gui/$(id -u)/$JOB && rm ~/Library/LaunchAgents/$JOB.plist
 ```
 
 - plist は PATH に `/opt/homebrew/bin` を足してあります (launchd の PATH は最小で、`gh` が見えないため)。
-- **push・削除・再抽出など状態を変える操作は自動化しません** (人間の承認を残す)。ここにあるのは監査と診断だけです。
+- **push・削除・再抽出など状態を変える操作は自動化しません** (人間の承認を残す)。ここにあるのは監査と診断、それに毎朝の更新の「開始ボタン」だけです (trigger-daily。更新の中身は Actions が元々毎朝やっているもので、GitHub の時刻指定が数時間遅れるため開始だけ Mac から押す)。

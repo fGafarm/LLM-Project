@@ -4,8 +4,12 @@ on:
   # 2026-12 再設計: PC不要運用 (Actions を正とする)。入力データは R2 の snapshot 1個で往復する。
   # 前提: Secrets 7種登録 + Mac から初回 snapshot-upload 済み (DAILY_UPDATE_CLOUD_SETUP.md)。
   # snapshot が R2 に無い間は "Download" ステップが即失敗するだけで、サイトは巻き戻らない。
+  # 開始の主役は Mac の launchd (ops/trigger_daily_update.sh・06:05 JST)。GitHub の schedule は混雑時に
+  # 5〜14時間遅れる (2026-12 実測) ため予備に回す。毎正時は混むので半端な分にずらす。
+  # 今日 (JST) すでに成功・実行中の run があれば gate ジョブが止める = 二重実行しない。
   schedule:
-    - cron: '0 21 * * *'   # 21:00 UTC = 06:00 JST (daily)
+    - cron: '17 21 * * *'   # 06:17 JST (Mac が切れている日の予備)
+    - cron: '43 1 * * *'    # 10:43 JST (予備の予備)
   workflow_dispatch:
     inputs:
       days:
@@ -18,9 +22,40 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # schedule 起動のときだけ、今日 (JST) すでに成功・実行中の run があれば update を飛ばす。
+  # 手動 (workflow_dispatch = Mac の launchd も含む) は常に走らせる。
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$EVENT" != "schedule" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # 今日 0:00 JST を UTC で (GNU date)
+          SINCE=$(date -u -d "$(TZ=Asia/Tokyo date +%Y-%m-%d) 00:00 +0900" +%Y-%m-%dT%H:%M:%SZ)
+          N=$(gh api "repos/$REPO/actions/workflows/daily-update.yml/runs?created=%3E%3D$SINCE&per_page=50" \
+                --jq "[.workflow_runs[] | select(.id != $RUN_ID) | select(.conclusion == \"success\" or .status == \"in_progress\")] | length")
+          echo "today(JST) since $SINCE: success/in_progress runs = $N"
+          if [ "$N" -gt 0 ]; then echo "run=false" >> "$GITHUB_OUTPUT"; echo "::notice::今日の run は済んでいるので skip"; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
+
   update:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    # 「昨日」を日本時間で数える (daily_update.py / yuho_audit.py は datetime.now() 基準。
+    # UTC のままだと 06:00 JST 時点の「昨日」が2日前になり、前日の提出が1日遅れで載っていた)
+    env:
+      TZ: Asia/Tokyo
 
     steps:
       - name: Checkout LLM-Project (this repo)
@@ -113,7 +148,7 @@ jobs:
             echo "pushed=false" >> $GITHUB_OUTPUT
             exit 0
           fi
-          DATE=$(date -u +%Y-%m-%d)
+          DATE=$(date +%Y-%m-%d)   # job の TZ=Asia/Tokyo により日本時間の日付
           # 送信前にdiff URLリスト用ファイルを生成
           git diff --cached --name-only > /tmp/changed.txt
           # P0-2: daily_update が書き出した実行サマリを commit メッセージ2行目に注入

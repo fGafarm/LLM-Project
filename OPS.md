@@ -9,7 +9,7 @@
 
 ## 0. 覚えておくこと (1分)
 
-- **毎日の更新は GitHub Actions が正**。06:00 JST に `daily-update.yml` が走り、入力データは Cloudflare R2 の snapshot で受け渡す。Mac は電源オフでよい。
+- **毎日の更新は GitHub Actions が正**。06:05 JST に Mac の launchd が `daily-update.yml` を起動し (ops/trigger_daily_update.sh)、入力データは Cloudflare R2 の snapshot で受け渡す。Mac が切れている日は GitHub の時刻指定 (06:17・10:43 JST、混雑時は数時間遅れる) が予備で走る。どちらも今日すでに成功していれば何もしない。
 - Actions が動かすのは **origin/main のコード**。手元で直しても push するまで毎朝の更新には入らない。
 - 本番サイトに出るのは **kinmyakucode (StockFlow) の main に push されたもの**。bot が毎朝 `frontend/public/data/` を push する。
 - **Mac の役割**: raw_tags (XBRL の全タグ原本) の正本を持つ / 長期停止からの追い付き実行 / 年1回などの手動ツール / SSD バックアップ。
@@ -20,7 +20,8 @@
 
 | | 中身 |
 |---|---|
-| 発火 | 毎日 21:00 UTC = 06:00 JST (cron) + 手動 (`gh workflow run daily-update.yml -R fGafarm/LLM-Project -f days=N`) |
+| 発火 | 主: Mac の launchd `com.kinmyaku.trigger-daily` (06:05、未成功なら 09:30・13:00 に再試行) / 予備: cron 06:17・10:43 JST (gate ジョブが今日の成功を見て skip) / 手動 (`gh workflow run daily-update.yml -R fGafarm/LLM-Project -f days=N`)。GitHub の cron は 2026-12 に 5〜14時間遅れた |
+| 日付 | job は `TZ=Asia/Tokyo`。`--days 2` = 日本時間の昨日と一昨日 (2026-12-12 までは UTC で数えていて前日の提出が1日遅れで載っていた) |
 | コード | LLM-Project の origin/main |
 | 入力 | R2 `snapshots/pipeline-inputs/latest.tar.gz` (raw_tags を除いた store 一式) |
 | 出力 | kinmyakucode へ public/data を bot commit + push → Cloudflare Pages が自動デプロイ / R2 の snapshot を更新 (成功時のみ・巻き戻りガード付き) |
@@ -132,16 +133,19 @@ cd ~/dev/kinmyaku
 ## 9. 未解決事項 (2026-12-05)
 
 **毎日の自動更新の再開 (最優先・ユーザー作業)**
-- [ ] Actions の Secrets 7種が未登録 → 06:00 の run は失敗し続ける (サイトは巻き戻らない)。DAILY_UPDATE_CLOUD_SETUP.md 手順1〜3
-- [ ] 初回 snapshot-upload (手順4)。**Mac 側の追い付きと yuho_audit の欠落確認を済ませてから**
+- [x] Actions の Secrets 7種 → 2026-12-11 登録済み (R2 バケットは `kinmyaku-data2`)
+- [x] 初回 snapshot-upload → 2026-12-11 済み (137,688 files・圧縮 186MB)。同日の手動 run 48800244761 が全ステップ成功、CI の再生成結果は手元と一致 (No frontend changes)
 - [ ] 手元の yuho_audit が FAIL (2026-12-05: 欠落4件・STALE 2件)。upload 前に解消する
-- [ ] 本番サイトのデータは 2026-07-13 のまま。StockFlow に手元の public/data 変更 約3,660件 (追い付き実行の結果)
-- [ ] **公開中のサイトに数字の誤り (2026-12-11 発覚)**: 204社で年度の数字が隣の年度の値 (多くは 2025年度に 2026年度の値)、54社に隣の年度を丸写しした架空の年度行。原因は generate_all_companies.py が同じ証券コードのフォルダを1つずつ処理し、年度ファイルの無い年を前後の年度で埋めていたこと。修正済み (証券コード単位で束ねる・前後年度での上書き廃止・丸写し行は LLM 文が無く売上が隣と一致するものだけ削除・store に無い四半期は既存行を残す)。**公開 (push) で直る**
+- [x] 本番サイトのデータ → 2026-12-11 に追い付き分 3,702 files を push・公開済み
+- [x] **公開中のサイトに数字の誤り (2026-12-11 発覚)**: 204社で年度の数字が隣の年度の値 (多くは 2025年度に 2026年度の値)、54社に隣の年度を丸写しした架空の年度行。原因は generate_all_companies.py が同じ証券コードのフォルダを1つずつ処理し、年度ファイルの無い年を前後の年度で埋めていたこと。修正・公開済み (2026-12-11。証券コード単位で束ねる・前後年度での上書き廃止・丸写し行は LLM 文が無く売上が隣と一致するものだけ削除・store に無い四半期は既存行を残す)
 - [x] 追い付き後の手元で 139社の四半期が縮む → 上と同じ原因。修正後は公開版より減る会社 0 (7442 は store 未回収のため公開版の行を保持)
 
 **データ**
 - [x] 短信の取りこぼし: EDINET 対象が0件の日に daily_update.py が短信 (Step T/T2) まで飛ばしていた → 2026-12-11 修正 (0件の日も Step T へ進む)。12/1〜10 を Mac で取り戻し
 - [ ] 過去の半期ファイル 2024/2025_Q2 に、会計年度が1年ずれた疑い約340件 (未処理)
+- [ ] 9444 トーシンHD の 2026年度売上が 3.4億円 (前年 171億円)。有報の抽出段階で決算期変更か売上タグの取り違えか要確認
+- [ ] CI 内の yuho_audit (daily_update の Step 8b) が「ZIPなし」を毎回出す: pdf_xbrl は snapshot に入らないため、当日以外の ZIP が CI に無い。単独ステップ (--days 2 --strict) は PASS。ノイズで本物の警告が埋もれないよう要整理
+- [ ] 2026年8月〜10月中旬の短信 (主に3月決算の第1四半期) は TDnet から消えて未回収。各社 IR から取るかは要判断
 - [ ] 有報の全量カバレッジで STALE 449件 (訂正有報の年度振り分けの疑い)
 - [ ] 2026年度の134項目 (patch_comprehensive_tags) と `{年}_statements.json` (extract_all_statements) が未生成。日次に入っていない
 - [ ] 含み資産の表示が 2024年度で固定 (integrate_hidden_assets.py・daily_update.py が 2024 年版を優先)

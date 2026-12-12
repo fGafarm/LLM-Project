@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 毎朝の更新 (GitHub Actions) を Mac から起動する launchd テンプレート (ops/trigger_daily_update.sh)。
+     06:05 に起動し、09:30 / 13:00 は「まだ成功していなければ」の再試行。今日すでに成功・実行中なら何もしない。
+     GitHub の時刻指定が数時間遅れるための対策 (2026-12)。Mac が切れている日は GitHub 側の予備 schedule が走る。
+     __PROJ__ はリポのパスに置き換えてから登録する (手順は ops/README.md)。 -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.kinmyaku.trigger-daily</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__PROJ__/ops/trigger_daily_update.sh</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict>
+      <key>Hour</key>
+      <integer>6</integer>
+      <key>Minute</key>
+      <integer>5</integer>
+    </dict>
+    <dict>
+      <key>Hour</key>
+      <integer>9</integer>
+      <key>Minute</key>
+      <integer>30</integer>
+    </dict>
+    <dict>
+      <key>Hour</key>
+      <integer>13</integer>
+      <key>Minute</key>
+      <integer>0</integer>
+    </dict>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__PROJ__/logs/launchd_trigger_daily.log</string>
+  <key>StandardErrorPath</key>
+  <string>__PROJ__/logs/launchd_trigger_daily.log</string>
+</dict>
+</plist>
