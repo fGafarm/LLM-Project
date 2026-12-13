@@ -241,6 +241,12 @@ def judge_store(doc: dict, store_idx: dict[str, list[Path]]) -> tuple[str, str]:
         # 表記ゆれ二重フォルダの片方に残る tanshin 残骸が、正しい方の判定を覆い隠さないようにする
         # (実例: 8795 T&D — 新フォルダにEDINET抽出済みなのに旧フォルダのtanshinでSTALE誤判定)
         best: tuple[int, str, str] | None = None  # (rank, status, detail)
+        # 変則決算 (決算期変更の短い期) は年度ファイルを上書きせず irregular_{fy}_{期末}.json に別保存される
+        # (xbrl_batch_extractor の変則決算ガード)。そこに期待 docID があれば取込は成功
+        for d in dirs:
+            for irr in d.glob(f"irregular_{fy}_*.json"):
+                if doc["doc_id"] in str((load_json(irr) or {}).get("source_file") or ""):
+                    return "OK", ""
         for d in dirs:
             yf = d / f"{fy}.json"
             if not yf.exists():

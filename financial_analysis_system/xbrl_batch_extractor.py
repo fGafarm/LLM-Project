@@ -1167,6 +1167,81 @@ def ordinary_income_is_foreign_gaap_artifact(raw_tags: Dict[str, Any]) -> bool:
 # ============================================================
 # XBRL抽出関数
 # ============================================================
+def _read_dei_period(xbrl_content: bytes) -> Dict[str, str]:
+    """DEI の会計期間 (当事業年度の期首・期末・期間種別) を読む。読めない項目は入れない。"""
+    text = xbrl_content.decode('utf-8', 'ignore')
+    out = {}
+    for key, tag in (('fy_start', 'CurrentFiscalYearStartDateDEI'),
+                     ('fy_end', 'CurrentFiscalYearEndDateDEI'),
+                     ('period_type', 'TypeOfCurrentPeriodDEI')):
+        m = re.search(rf'<jpdei_cor:{tag}[^>]*>\s*([^<\s]+)\s*<', text)
+        if m:
+            out[key] = m.group(1)
+    return out
+
+
+def _read_filing_date(xbrl_content: bytes, xbrl_filename: Optional[str]) -> Optional[str]:
+    """書類の提出日 (YYYY-MM-DD)。EDINET の XBRL ファイル名の末尾 (…_01_2026-08-21.xbrl) を優先し、
+    無ければ表紙の FilingDateCoverPage を読む。サイトの「決算更新日」に使う。"""
+    m = re.search(r'_(\d{4}-\d{2}-\d{2})\.xbrl$', xbrl_filename or '')
+    if m:
+        return m.group(1)
+    m = re.search(rb'<jpcrp_cor:FilingDateCoverPage[^>]*>\s*(\d{4}-\d{2}-\d{2})\s*<', xbrl_content or b'')
+    return m.group(1).decode() if m else None
+
+
+def _period_days(fy_start: Optional[str], fy_end: Optional[str]) -> Optional[int]:
+    try:
+        return (datetime.fromisoformat(fy_end) - datetime.fromisoformat(fy_start)).days + 1
+    except (TypeError, ValueError):
+        return None
+
+
+# これより短い事業年度は「変則決算」(決算期変更の移行期など) とみなす
+SHORT_FISCAL_PERIOD_DAYS = 300
+
+
+def _zip_dei(zip_path: Path) -> Dict[str, Any]:
+    """ZIP 内 XBRL の DEI (fy_start・fy_end・period_type) と当事業年度の日数 (days)。読めなければ空。"""
+    try:
+        with zipfile.ZipFile(zip_path, 'r') as zf:
+            name = next((n for n in zf.namelist() if n.endswith('.xbrl') and 'PublicDoc' in n), None)
+            if name is None:
+                return {}
+            dei = _read_dei_period(zf.read(name))
+    except Exception:
+        return {}
+    dei['days'] = _period_days(dei.get('fy_start'), dei.get('fy_end'))
+    return dei
+
+
+def _zip_period_days(zip_path: Path) -> Optional[int]:
+    """ZIP 内 XBRL の DEI から当事業年度の日数を求める。読めなければ None。"""
+    return _zip_dei(zip_path).get('days')
+
+
+def _fy_end_year(fy_end: Optional[str]) -> Optional[int]:
+    try:
+        return int(str(fy_end)[:4])
+    except (TypeError, ValueError):
+        return None
+
+
+def _existing_period(old: Dict[str, Any]) -> Tuple[Optional[str], Optional[int]]:
+    """既存の年度ファイルが表す事業年度の (期末, 日数)。記録が無い旧ファイルは元の ZIP の DEI を読む。"""
+    if old.get("dei_fy_end"):
+        return old["dei_fy_end"], _period_days(old.get("dei_fy_start"), old["dei_fy_end"])
+    if old.get("source") == "tanshin":
+        return old.get("period_end"), None
+    src = str(old.get("source_file") or "")
+    if src.endswith(".zip"):
+        for z in Config.XBRL_BASE.glob(f"*/有報/{src}"):
+            dei = _zip_dei(z)
+            if dei.get('fy_end'):
+                return dei['fy_end'], dei.get('days')
+    return None, None
+
+
 def extract_xbrl_from_zip(zip_path: Path) -> Dict[str, Any]:
     """ZIPファイルからXBRLを抽出"""
     
@@ -1198,9 +1273,15 @@ def extract_xbrl_from_zip(zip_path: Path) -> Dict[str, Any]:
         return {}
     
     logger.debug(f"  XBRL: {xbrl_filename}")
-    
+
     if HAS_LXML:
-        return _extract_with_lxml(xbrl_content)
+        result = _extract_with_lxml(xbrl_content)
+        if result:
+            result['_dei'] = _read_dei_period(xbrl_content)
+            _fd = _read_filing_date(xbrl_content, xbrl_filename)
+            if _fd:
+                result['_dei']['filing_date'] = _fd
+        return result
     elif HAS_BS4:
         # bs4経路は _raw_tags を返さないため保存側の Interim-only ガードが無効化され、
         # 半期→年度混入 (S0 T4事故) がこの経路では再発しうる。単体のみフォールバックも無い。
@@ -1752,6 +1833,31 @@ def find_xbrl_zips(company_code: str, years: List[str], base_path: Path) -> List
             # 企業コードで始まるZIPを検索
             zips = list(folder.glob(f"{company_code}_*.zip"))
             if zips:
+                # 有報フォルダに複数 ZIP があるときの選び方 (2026-12):
+                # (1) DEI の事業年度末の年がラベル (= 年フォルダ) と同じものだけを候補にする。年フォルダには
+                #     前年度の訂正有報や過去の変則決算の有報が入っていることがあり (215A・4634・7674)、
+                #     最新 docID を選ぶと別の年度のデータが {year}.json になっていた
+                # (2) 決算期変更で「12か月の期」と「その直後の短い期」が同じ年に終わるとき (9444・ダイフク)、
+                #     短い期は docID が新しいので 12か月の期を隠していた → 12か月を先に返し、短い期は後に返す
+                #     (保存側の変則決算ガードが年度ファイルを上書きせず別保存する)
+                if doc_type == '有報' and len(zips) > 1:
+                    deis = {z: _zip_dei(z) for z in zips}
+                    same = [z for z in zips if _fy_end_year(deis[z].get('fy_end')) in (None, int(year))]
+                    if same and len(same) < len(zips):
+                        logger.info(f"  {company_code} {year}: 事業年度末が別の年の有報 {len(zips) - len(same)} 本を候補から外す")
+                    pool = same or zips
+                    short = [z for z in pool if deis[z].get('days') is not None
+                             and deis[z]['days'] < SHORT_FISCAL_PERIOD_DAYS]
+                    full = [z for z in pool if (deis[z].get('days') or 0) >= SHORT_FISCAL_PERIOD_DAYS]
+                    trans = [z for z in short if full and any(
+                        str(deis[f].get('fy_end')) < str(deis[z].get('fy_start')) for f in full)]
+                    if trans:
+                        results.append((year, pick_latest_zip(full)))
+                        for z in sorted(trans, key=lambda z: extract_docid(z.name) or ""):
+                            results.append((year, z))
+                        break
+                    results.append((year, pick_latest_zip(pool)))
+                    break
                 results.append((year, pick_latest_zip(zips)))
                 break  # 有報があれば四半期は不要
 
@@ -2029,6 +2135,7 @@ def process_company_quarterly(company_code: str, years: List[str],
             # raw_tagsを分離
             raw_tags = xbrl_data.pop('_raw_tags', {})
             raw_tags_count = xbrl_data.pop('_raw_tags_count', 0)
+            _q_dei = xbrl_data.pop('_dei', None) or {}  # 四半期モードでは提出日だけ使う (data に混ぜない)
 
             # 四半期JSON保存
             year_file = company_dir / f"{output_key}.json"
@@ -2044,6 +2151,8 @@ def process_company_quarterly(company_code: str, years: List[str],
                 "raw_tags_count": raw_tags_count,
                 "data": xbrl_data
             }
+            if _q_dei.get('filing_date'):
+                save_data["filing_date"] = _q_dei['filing_date']
 
             with open(year_file, 'w', encoding='utf-8') as f:
                 json.dump(save_data, f, ensure_ascii=False, indent=2)
@@ -2200,6 +2309,7 @@ def save_xbrl_json(company_code: str, company_name: str, year: str,
     # raw_tagsを分離
     raw_tags = xbrl_data.pop('_raw_tags', {})
     raw_tags_count = xbrl_data.pop('_raw_tags_count', 0)
+    dei = xbrl_data.pop('_dei', None) or {}
 
     # 検証実行
     validation_report = None
@@ -2235,6 +2345,45 @@ def save_xbrl_json(company_code: str, company_name: str, year: str,
         file_stem = str(year)
     year_file = company_dir / f"{file_stem}.json"
 
+    # 変則決算ガード (2026-12): 決算期変更の短い事業年度の有報は、期末の年が同じなので 12か月の有報と
+    # 同じ {year}.json になる。docID が新しいので後から来た短い方が上書きしていた
+    # (9444: 2026-05-01〜05-08 の8日間・売上 3.4億円が、12か月・178億円の 2026.json を上書き)。
+    # 既存の年度ファイル (12か月、または期間の記録が無い旧ファイル) があるときは上書きせず、
+    # irregular_{year}_{期末}.json に分けて保存する (生成側は {year}.json しか読まないので画面には出ない)。
+    # 既存が無いとき (新設会社の最初の短い期など) は従来どおり {year}.json に書く。
+    new_days = _period_days(dei.get('fy_start'), dei.get('fy_end'))
+    if (file_stem == str(year) and new_days is not None and new_days < SHORT_FISCAL_PERIOD_DAYS
+            and year_file.exists()):
+        try:
+            _old = json.loads(year_file.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            _old = None
+        _old_has_core = _old and any((_old.get("data") or {}).get(k) is not None
+                                     for k in ('revenue', 'operating_income', 'ordinary_income', 'net_income'))
+        _old_end, _old_days = _existing_period(_old) if _old_has_core else (None, None)
+        # 上書きしてよい場合: 既存が同じ期 (訂正など) / 既存は別の年度のデータ (期末の年がラベルと違う) /
+        # 既存も短い期。12か月 (または期間不明) の同じ年度ラベルのファイルだけを守る
+        _same_period = _old_end is not None and _old_end == dei.get('fy_end')
+        _old_other_year = _old_end is not None and _fy_end_year(_old_end) != int(year)
+        _old_short = _old_days is not None and _old_days < SHORT_FISCAL_PERIOD_DAYS
+        # 期間が重なる (訂正有報の DEI が不自然など) ときは決算期変更とみなさない (4735・9565)
+        _overlap = _old_end is not None and str(_old_end) >= str(dei.get('fy_start'))
+        if _old_has_core and not (_same_period or _old_other_year or _old_short or _overlap):
+            side_file = company_dir / f"irregular_{year}_{dei.get('fy_end')}.json"
+            with open(side_file, 'w', encoding='utf-8') as f:
+                json.dump({
+                    "company_code": company_code, "company_name": company_name, "fiscal_year": year,
+                    "extracted_at": datetime.now().isoformat(), "source_file": source_file,
+                    "dei_fy_start": dei.get('fy_start'), "dei_fy_end": dei.get('fy_end'),
+                    "period_days": new_days,
+                    "note": f"変則決算 ({new_days}日) のため {file_stem}.json を上書きせず別保存",
+                    "data": xbrl_data,
+                }, f, ensure_ascii=False, indent=2)
+            logger.warning(
+                f"  🛑 変則決算 ({dei.get('fy_start')}〜{dei.get('fy_end')}・{new_days}日): "
+                f"既存 {file_stem}.json ({(_old or {}).get('source_file')}) を上書きせず {side_file.name} に保存 ({source_file})")
+            return side_file, None, []
+
     # スパース上書きガード: 訂正報告書等の部分XBRLが、既存の充実したEDINETデータを
     # 丸ごと置換して劣化させる経路を遮断する (「古い/薄いデータが良いデータを上書きしない」)
     _CORE = ('revenue', 'operating_income', 'ordinary_income', 'net_income', 'total_assets', 'total_equity')
@@ -2261,6 +2410,13 @@ def save_xbrl_json(company_code: str, company_name: str, year: str,
         "raw_tags_count": raw_tags_count,
         "data": xbrl_data
     }
+    # DEI の当事業年度 (期首・期末)。上の変則決算ガードが既存ファイルの期間を知るのに使う
+    if dei.get('fy_start') and dei.get('fy_end'):
+        save_data["dei_fy_start"] = dei['fy_start']
+        save_data["dei_fy_end"] = dei['fy_end']
+    # 書類の提出日。サイトの「決算更新日」(index.json の disclosedAt) に使う
+    if dei.get('filing_date'):
+        save_data["filing_date"] = dei['filing_date']
 
     # 検証結果を追加
     if validation_report:
@@ -2438,6 +2594,13 @@ def process_company(company_code: str, years: List[str],
                 target_stem = f"{year}_Q2" if is_interim_zip else str(year)
                 skip_this, reason = False, ""
                 for existing_dir in sorted(output_base.glob(f"{company_code}_*")):
+                    # 変則決算ガードで別保存した同じ docID は抽出済み (毎回の再抽出・再警告を避ける)
+                    zid = extract_docid(zip_path.name)
+                    if zid and not is_interim_zip and any(
+                            zid in str((json.loads(p.read_text(encoding="utf-8")) or {}).get("source_file") or "")
+                            for p in existing_dir.glob(f"irregular_{year}_*.json")):
+                        skip_this, reason = True, f"同一docID {zid} は変則決算として別保存済み → スキップ"
+                        break
                     existing_json = existing_dir / f"{target_stem}.json"
                     if existing_json.exists():
                         do_skip, reason = should_skip_existing(existing_json, zip_path.name)

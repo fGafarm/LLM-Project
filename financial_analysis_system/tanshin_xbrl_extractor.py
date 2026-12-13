@@ -204,6 +204,7 @@ def _extract_context_periods(content: str) -> dict:
     acc_end = None
     acc_start = None
     acc_quarter = None
+    acc_candidates: list = []  # (四半期, 期間末) — 予想ではない CurrentAccumulatedQn
     for m in context_pattern.finditer(content):
         cid, body = m.group(1), m.group(2)
         em = end_pattern.search(body)
@@ -212,23 +213,32 @@ def _extract_context_periods(content: str) -> dict:
         end_date = em.group(1)
         if cid.startswith("Prior"):
             continue
-        if "CurrentAccumulatedQ1" in cid:
-            acc_end, acc_quarter = end_date, 1
-        elif "CurrentAccumulatedQ2" in cid:
-            acc_end, acc_quarter = end_date, 2
-        elif "CurrentAccumulatedQ3" in cid:
-            acc_end, acc_quarter = end_date, 3
-        elif "CurrentYTDDuration" in cid and acc_quarter is None:
+        # 四半期の判定に業績予想の context を使わない。第1四半期短信には「第2四半期累計の予想」
+        # (CurrentAccumulatedQ2Duration_..._ForecastMember) が載ることがあり、後に出てくると
+        # Q2 で上書きされて {年}_Q2.json として保存されていた (7532 など 30 件、2026-12)。
+        # 会計年度末 (year_end) は通期予想の context から取るので、こちらは従来どおり
+        is_forecast = any(x in cid for x in ("ForecastMember", "UpperMember", "LowerMember"))
+        mq = re.search(r"CurrentAccumulatedQ([123])", cid)
+        if mq and not is_forecast:
+            # 「最後に出てきたもの」ではなく候補を全部集めて後で選ぶ (第3四半期短信に第1四半期の実績
+            # context が混ざる例: 8113 が Q1 と誤判定されていた)
+            acc_candidates.append((int(mq.group(1)), end_date))
+        elif "CurrentYTDDuration" in cid and not is_forecast:
             sm_ = start_pattern.search(body)
             acc_end = end_date
             acc_start = sm_.group(1) if sm_ else None
         elif "CurrentYearDuration" in cid and year_end is None:
             year_end = end_date
 
-    if acc_quarter is None and acc_end and acc_start:
+    if acc_candidates:
+        # 既定は一番進んだ四半期 (実績 context に未来の四半期は無い)。呼び出し側はファイル名の
+        # 期間末と一致する候補があればそちらを優先する
+        acc_quarter, acc_end = max(acc_candidates)
+    elif acc_end and acc_start:
         acc_quarter = _quarter_from_duration(acc_start, acc_end)
 
-    return {"year_end": year_end, "acc_end": acc_end, "acc_quarter": acc_quarter}
+    return {"year_end": year_end, "acc_end": acc_end, "acc_quarter": acc_quarter,
+            "acc_candidates": acc_candidates}
 
 
 def _to_number(s: str) -> Optional[float]:
@@ -300,6 +310,10 @@ def extract_tanshin_data(zip_bytes: bytes) -> Optional[TanshinExtractResult]:
             quarter = 2
         else:
             quarter = ctx_periods.get("acc_quarter")
+            # ファイル名 (Attachment) の期間末と一致する実績 context があれば、その四半期を採る
+            _match = [q for q, e in ctx_periods.get("acc_candidates") or [] if period_end and e == period_end]
+            if _match:
+                quarter = max(_match)
         if quarter is None or not fy_end:
             return None
         fiscal_year = int(fy_end[:4])
