@@ -151,8 +151,8 @@ cd ~/dev/kinmyaku
 - [x] 変則決算 (決算期変更の短い期) の有報が12か月分の年度ファイルを上書きしないガード → 2026-12-13 実装 (xbrl_batch_extractor: 年フォルダの ZIP は事業年度末の年がラベルと同じものだけ候補・12か月を先に保存・短い期は irregular_{年}_{期末}.json に別保存)。既存の同型 61 件 (多くは3月→12月決算への変更年) を12か月の数字に作り直し
 - [ ] 4735・9565 の 2026年度: 訂正有報の DEI の期間が短い期と重なり不自然 → 現状 (短い期) のまま。要確認
 - [x] 短信の四半期の取り違え (第1四半期短信に載る「第2四半期累計の予想」context で Q2 と判定・第3四半期短信に混ざる第1四半期の実績 context で Q1 と判定) → 2026-12-13 修正 (tanshin_xbrl_extractor: 予想 context を除外し、ファイル名の期間末と一致する四半期を採る)。手元の短信 6,468 件で旧/新を比べ、変わる 74 件はすべてファイル名どおり・数値の変化 0。store の誤ラベル 28 件を退避し正しい四半期へ (+3421 付け替え)
-- [ ] **3421 稲葉製作所の 2027_Q2.json が 12-13 朝の CI で復活** (12-11 の短信を旧コードが再処理し、第1四半期を Q2 として保存)。retracted_periods は「store に無い期間」しか消さないので効かない。直すには store の誤ファイル退避 + 再生成 + StockFlow push + R2 snapshot。再発防止は上の短信の修正の root push
-- [ ] 決算更新日 (2026-12-13 実装・`logs/disclosure_dates_20261213/`): 短信の発表日と EDINET 書類の提出日 (`filing_date`) の新しい方を index.json に `disclosedAt`/`disclosedDoc` として出し、トップの企業一覧で並べ替え。**filing_date は過去分を手元で書き足しただけ** → R2 snapshot に上げないと CI の再生成で日付が古く戻る。今後の書類に付けるには xbrl_batch_extractor の root push が必要
+- [x] **3421 稲葉製作所の 2027_Q2.json が 12-13 朝の CI で復活** → 12-13 に退避・再生成・R2・push (StockFlow f8d67ee36)。再発防止の短信修正も root fa6f122 で反映 (12-11 の短信を旧コードが再処理し、第1四半期を Q2 として保存)。retracted_periods は「store に無い期間」しか消さないので効かない。直すには store の誤ファイル退避 + 再生成 + StockFlow push + R2 snapshot。再発防止は上の短信の修正の root push
+- [x] 決算更新日 (2026-12-13 実装・StockFlow f8d67ee36 / root fa6f122 / R2 済み・`logs/disclosure_dates_20261213/`): 短信の発表日と EDINET 書類の提出日 (`filing_date`) の新しい方を index.json に `disclosedAt`/`disclosedDoc` として出し、トップの企業一覧で並べ替え。**filing_date は過去分を手元で書き足しただけ** → R2 snapshot に上げないと CI の再生成で日付が古く戻る。今後の書類に付けるには xbrl_batch_extractor の root push が必要
 - [ ] 赤字かつ債務超過で ROE がプラス表示になる行 95 行 / 銀行・保険の表に経常利益と同じ値が「営業利益」として残る
 - [ ] CI 内の yuho_audit (daily_update の Step 8b) が「ZIPなし」を毎回出す: pdf_xbrl は snapshot に入らないため、当日以外の ZIP が CI に無い。単独ステップ (--days 2 --strict) は PASS。ノイズで本物の警告が埋もれないよう要整理
 - [ ] 2026年8月〜10月中旬の短信 (主に3月決算の第1四半期) は TDnet から消えて未回収。各社 IR から取るかは要判断
