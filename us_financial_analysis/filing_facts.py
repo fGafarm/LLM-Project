@@ -24,6 +24,13 @@ import config  # noqa: E402
 FILINGS_DIR = config.EDGAR_DATA_DIR / "filings"
 OUT_DIR = config.EDGAR_DATA_DIR / "filing_facts"
 
+# 取り込まない書類 (理由つき)。同じ CIK でも中身が別の会社の続きになっている書類など
+EXCLUDE = {
+    # EQR (CIK 906107) は AvalonBay と合併し VIVMARK RESIDENTIAL (VMRK) に (AVB は 2026-08-17 に上場廃止の 25-NSE)。
+    # この 10-Q の比較数字 (2025年末の不動産・現金など) は EQR 自身の過去と一致せず、EQR の続きとして並べられない
+    "0001193125-26-453735": "EQR の合併後の 10-Q (比較数字が EQR の過去と続かない)",
+}
+
 XBRLI = "http://www.xbrl.org/2003/instance"
 NS_PREFIX = (("fasb.org/us-gaap", "us-gaap"), ("ifrs.org", "ifrs-full"), ("xbrl.sec.gov/dei", "dei"))
 
@@ -123,6 +130,9 @@ def main() -> int:
             if not mp.exists():
                 continue
             meta = json.loads(mp.read_text(encoding="utf-8"))
+            if meta["accn"] in EXCLUDE:
+                print(f"  {meta['ticker']:6} {meta['form']:6} {meta['report']} 除外: {EXCLUDE[meta['accn']]}")
+                continue
             facts = parse_instance(ddir / meta["instance"], meta)
             for p, tags in facts.items():
                 for tag, v in tags.items():
