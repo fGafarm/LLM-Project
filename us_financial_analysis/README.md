@@ -60,10 +60,26 @@ PROJECT_ROOT=.. ../.venv/bin/python scripts/generate_us_sector_medians.py
 - 10-K に通年の値が無く第4四半期だけある項目は「Q3累計 + Q4」で補い、`_q4_derived_fields` に記録 (L3Harris FY2025)
 - 1社に複数の銘柄 (GOOGL/GOOG、WFC と優先株) があるので、company_tickers.json は ticker で引く
 
-**SEC の companyfacts に入っていない書類がある** (2026-12-14 確認: 2026年に出た 10-Q・10-K 61件、33社。
-電力会社・REIT など複数の会社が1本で出す書類と、Citigroup・Exxon 等)。それらの期はサイトでも古いまま。
-data.sec.gov/submissions (提出書類の一覧) と突き合わせると分かる。書類そのもの (www.sec.gov/Archives) から取るには、
-名乗り (User-Agent) に連絡先メールが要る (連絡先なしだと 403「Undeclared Automated Tool」)。
-2020〜22年の BDC の書類は XBRL 自体が無い (BDC が財務諸表を XBRL で出すようになったのは 2022年ごろから)。
+**SEC の companyfacts に入っていない書類がある** (2026-12-14 確認: 2023年以降の 10-Q・10-K 67件・45社。
+電力会社・REIT など複数の会社が1本で出す書類と、Citigroup・Exxon 等)。その期は書類そのものの XBRL から補う:
+
+```bash
+cd us_financial_analysis
+../.venv/bin/python fetch_missing_filings.py --dry-run          # 欠けの一覧だけ (ネットに出ない。提出書類の一覧が1日以内なら)
+../.venv/bin/python fetch_missing_filings.py --summary ../logs/us_refresh_YYYYMMDD/missing_filings.json   # 本人が実行
+../.venv/bin/python filing_facts.py                             # 保存した書類 → edgar_data/filing_facts/ (ネットに出ない)
+../.venv/bin/python companyfacts_to_xbrl_store.py --tickers-file <銘柄一覧>   # filing_facts を自動で合流
+```
+
+- www.sec.gov は名乗り (User-Agent) に連絡先メールが要る (無いと 403「Undeclared Automated Tool」)。
+  fetch_missing_filings.py は backend/.env の SEC_CONTACT_EMAIL を送るので**本人が実行する**。無い時は動かない
+- 読むのは次元の無い値 (会社全体) だけ。子会社と1本で出す書類の子会社の数字は除かれる
+- companyfacts に後から入った書類は companyfacts の方を使う (二重にしない)
+- 2020〜22年の BDC の書類は XBRL 自体が無い (BDC が財務諸表を XBRL で出すようになったのは 2022年ごろから)
+
+| ファイル | 役割 |
+|---|---|
+| `fetch_missing_filings.py` | companyfacts に無い 10-K・10-Q を見つけ、書類の XBRL インスタンスを `edgar_data/filings/` に保存 (本人が実行) |
+| `filing_facts.py` | 保存した XBRL → companyfacts と同じ形の値 `edgar_data/filing_facts/CIK*.json` |
 
 旧 LLM 補完ツール (`llm_patch_extractor.py`) と Windows 用 bat は `../archive/` に移しました。

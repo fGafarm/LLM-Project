@@ -31,7 +31,7 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from config import COMPANYFACTS_DIR, COMPANY_TICKERS_FILE, US_XBRL_STORE
+from config import COMPANYFACTS_DIR, COMPANY_TICKERS_FILE, EDGAR_DATA_DIR, US_XBRL_STORE
 from us_tag_mapping import ALL_TAGS
 
 FIRST_YEAR = 2009          # SEC の XBRL 義務化 (大企業 2009〜)。これより前は companyfacts にほぼ無い
@@ -341,6 +341,28 @@ def fill_from_q4(usgaap: dict, ifrs: dict, annual: dict, fy_period: dict, q3: di
     return filled
 
 
+FILING_FACTS_DIR = EDGAR_DATA_DIR / "filing_facts"
+
+
+def merge_filing_facts(cik: int, usgaap: dict, ifrs: dict) -> int:
+    """companyfacts に無い書類の値 (fetch_missing_filings.py → filing_facts.py) を合流させる。
+    companyfacts に後から入った書類は companyfacts の方を使う (同じ書類を二重にしない)。→ 合流した書類の数"""
+    p = FILING_FACTS_DIR / f"CIK{cik:010d}.json"
+    if not p.exists():
+        return 0
+    have = {e.get("accn") for e in _iter_facts(usgaap, ifrs)}
+    extra = json.loads(p.read_text(encoding="utf-8"))
+    added = set()
+    for ns, target in (("us-gaap", usgaap), ("ifrs-full", ifrs)):
+        for tag, v in extra.get("facts", {}).get(ns, {}).items():
+            for unit, arr in v.get("units", {}).items():
+                new = [e for e in arr if e.get("accn") not in have]
+                if new:
+                    target.setdefault(tag, {"units": {}}).setdefault("units", {}).setdefault(unit, []).extend(new)
+                    added.update(e["accn"] for e in new)
+    return len(added)
+
+
 def convert_company(cik: int) -> tuple[dict, list[str]]:
     """→ ({(fy, "FY"|"Q1"..): {"period_end", "filed", "data"}}, 警告)"""
     path = COMPANYFACTS_DIR / f"CIK{cik:010d}.json"
@@ -349,7 +371,10 @@ def convert_company(cik: int) -> tuple[dict, list[str]]:
     data = json.loads(path.read_text(encoding="utf-8"))
     facts = data.get("facts", {})
     usgaap, ifrs = facts.get("us-gaap", {}), facts.get("ifrs-full", {})
+    n_extra = merge_filing_facts(cik, usgaap, ifrs)
     periods, warns = find_periods(usgaap, ifrs)
+    if n_extra:
+        warns.append(f"companyfacts に無い書類 {n_extra} 件の値を書類の XBRL から合流 (filing_facts)")
     out = {}
     for (kind, fy), p in sorted(periods.items(), key=lambda x: (x[0][1], x[0][0])):
         if fy < FIRST_YEAR:
