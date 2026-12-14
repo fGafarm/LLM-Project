@@ -85,6 +85,22 @@ def _shift_year(end: str) -> int:
     return (_d(end) - timedelta(days=14)).year
 
 
+def _doc_ends(a: dict, lo: int, hi: int) -> list[str]:
+    """書類の中の lo〜hi か月の期間の期末のうち、書類の基準日 (貸借対照表の日付) までに終わるもの。
+    基準日 = 時点の値 (start なし) が多く集まる日のうち最も新しい日。
+    基準日より後に終わる期間は書類の期間ではない (TEL の 10-K にある「翌年3月までの配当決議」、
+    BX の 10-Q にある「決算日後の10月の配当」)。件数では判断しない: 合併の年は通年の値がわずかしか無い
+    (PSKY の 2025年度は合併前後に分かれ、12か月の値は3件)"""
+    cnt: dict[str, int] = {}
+    for e in a["insts"]:
+        cnt[e] = cnt.get(e, 0) + 1
+    limit = None
+    if cnt:
+        top = max(cnt.values())
+        limit = _d(max(e for e, n in cnt.items() if n >= 0.2 * top)) + timedelta(days=TOLERANCE_DAYS)
+    return [e for e, m in a["durs"] if lo <= m <= hi and (limit is None or _d(e) <= limit)]
+
+
 def _iter_facts(usgaap: dict, ifrs: dict):
     for src in (usgaap, ifrs):
         for tag in src.values():
@@ -108,12 +124,14 @@ def find_periods(usgaap: dict, ifrs: dict) -> tuple[dict, list[str]]:
         form = e.get("form") or ""
         if not (form.startswith("10-K") or form.startswith("10-Q")):
             continue
-        a = acc.setdefault(e.get("accn", ""), {"form": form, "filed": e.get("filed", ""), "fys": {}, "durs": []})
+        a = acc.setdefault(e.get("accn", ""), {"form": form, "filed": e.get("filed", ""), "fys": {}, "durs": [], "insts": []})
         if e.get("fy"):
             a["fys"][e["fy"]] = a["fys"].get(e["fy"], 0) + 1
         m = _months(e)
         if m is not None:
             a["durs"].append((e.get("end", ""), m))
+        elif e.get("end"):
+            a["insts"].append(e["end"])
     warns: list[str] = []
 
     # ---- 年次 ----
@@ -121,7 +139,7 @@ def find_periods(usgaap: dict, ifrs: dict) -> tuple[dict, list[str]]:
     for accn, a in acc.items():
         if not a["form"].startswith("10-K"):
             continue
-        ends = [end for end, m in a["durs"] if 10 <= m <= 14]
+        ends = _doc_ends(a, 10, 14)
         if not ends:
             continue  # 移行期間だけの 10-KT 等
         end = max(ends)
@@ -135,19 +153,24 @@ def find_periods(usgaap: dict, ifrs: dict) -> tuple[dict, list[str]]:
     for accn, a in acc.items():
         if not a["form"].startswith("10-K"):
             continue
-        for end, m in a["durs"]:
-            if not (10 <= m <= 14) or any(abs((_d(k) - _d(end)).days) <= TOLERANCE_DAYS for k in annual):
+        for end in set(_doc_ends(a, 10, 14)):
+            if any(abs((_d(k) - _d(end)).days) <= TOLERANCE_DAYS for k in annual):
                 continue
             if any(any(abs(abs((_d(k) - _d(end)).days) - round(365.25 * n)) <= 10 for n in (1, 2, 3)) for k in known):
                 annual[end] = {"filed": "", "accns": []}
     periods: dict[tuple[str, int], dict] = {}
     label_of_end: dict[str, int] = {}
-    for end in sorted(annual):
+    # 書類のある期末を先に決め、補った期末 (翌年の比較数字) は年度が空いている時だけ使う。
+    # 年度末の一覧 (四半期の判断に使う) は採用した期末だけ: LHX の決算期変更 (6月期 → 12月期) の
+    # 参考の12か月 (2020-07-03 まで) が残ると、2020年4月の四半期を「年度末まで3か月 = 第3四半期」と取り違えた
+    for end in sorted(annual, key=lambda e: (not annual[e]["accns"], e)):
         label = _shift_year(end)
-        if ("FY", label) in periods:
-            warns.append(f"年度 {label} に期末が2つ ({periods[('FY', label)]['end']} / {end}) → 新しい方を採用")
-        if ("FY", label) in periods and not annual[end]["accns"]:
-            continue  # 補った期間より、書類のある期間を優先
+        cur = periods.get(("FY", label))
+        if cur:
+            if not annual[end]["accns"]:
+                continue
+            warns.append(f"年度 {label} に期末が2つ ({cur['end']} / {end}) → 新しい方を採用")
+            label_of_end.pop(cur["end"], None)
         periods[("FY", label)] = {"end": end, "filed": annual[end]["filed"] or None, "accns": annual[end]["accns"]}
         label_of_end[end] = label
     annual_ends = sorted(label_of_end)
@@ -156,31 +179,44 @@ def find_periods(usgaap: dict, ifrs: dict) -> tuple[dict, list[str]]:
     for accn, a in acc.items():
         if not a["form"].startswith("10-Q") or not a["durs"]:
             continue
-        end = max(e for e, m in a["durs"] if m <= 10) if any(m <= 10 for _, m in a["durs"]) else None
-        if not end:
+        # 期末は「四半期の長さ (2〜10か月) の期間が終わる日」の最も新しいもの。
+        # 1か月だけの期間は決算日後の出来事 (BX の 2026-09 期の 10-Q にある 10月の配当等) なので使わない
+        qends = _doc_ends(a, 2, 10)
+        if not qends:
             continue
+        end = max(qends)
         lens = {m for e, m in a["durs"] if abs((_d(e) - _d(end)).days) <= TOLERANCE_DAYS}
         nxt = [x for x in annual_ends if _d(x) >= _d(end) + timedelta(days=TOLERANCE_DAYS)]
         prv = [x for x in annual_ends if _d(x) < _d(end) - timedelta(days=TOLERANCE_DAYS)]
-        if prv:
-            # 何四半期目かは「前年度末から何か月か」で決める (合併直後の会社は累計期間が年度の途中から始まり、
-            # 長さで決めると取り違える: PSKY の 2026-03 期末は 8か月の期間を持つが Q1)
-            gap = round((_d(end) - _d(prv[-1])).days / 30.44)
+        if nxt and (_d(nxt[0]) - _d(end)).days < 370:
+            # 次の年度末が分かっている時は「年度末まで あと何か月か」で決める。
+            # 決算期を変えた年 (ADM・GPN・MOS: 6月期・5月期 → 12月期) も取り違えない
+            left = round((_d(nxt[0]) - _d(end)).days / 30.44)
+            q = 4 - round(left / 3)
+            label = label_of_end[nxt[0]]
+            basis = f"年度末 {nxt[0]} まで {left}か月"
+            ok = q in (1, 2, 3) and abs(left - 3 * (4 - q)) <= 1
+        elif prv:
+            # 最新の年度末より後の四半期は「前年度末から何か月か」で決める (合併直後の会社は累計期間が年度の途中から始まり、
+            # 長さで決めると取り違える: PSKY の 2026-03 期末は 8か月の期間を持つが Q1)。
+            # 直前の年度の 10-K が SEC のデータに無い (CLX の 2026年6月期) 時は、決算期の周期で年度末を1年ずつ進める
+            base, label = _d(prv[-1]), label_of_end[prv[-1]] + 1
+            gap = round((_d(end) - base).days / 30.44)
+            while gap > 12:
+                base += timedelta(days=round(365.25))
+                label += 1
+                gap = round((_d(end) - base).days / 30.44)
             q = round(gap / 3)
-            if q not in (1, 2, 3) or abs(gap - 3 * q) > 1 or not any(abs(m - 3 * q) <= 1 for m in lens):
-                warns.append(f"10-Q {accn} 期末 {end} が前年度末 {prv[-1]} から {gap}か月 (累計 {3 * q}か月の値なし) → 除外")
-                continue
+            basis = f"前年度末 {base:%Y-%m-%d} から {gap}か月"
+            ok = q in (1, 2, 3) and abs(gap - 3 * q) <= 1
         else:
             q = round(max(m for m in lens if m <= 10) / 3) if any(m <= 10 for m in lens) else 0
-            if q not in (1, 2, 3):
+            if q not in (1, 2, 3) or not a["fys"]:
                 continue
-        if nxt and (_d(nxt[0]) - _d(end)).days < 370:
-            label = label_of_end[nxt[0]]
-        elif prv:
-            label = label_of_end[prv[-1]] + 1
-        elif a["fys"]:
             label = max(a["fys"], key=a["fys"].get)
-        else:
+            basis, ok = "年度末が不明", True
+        if not ok or not any(abs(m - 3 * q) <= 1 for m in lens):
+            warns.append(f"10-Q {accn} 期末 {end} ({basis}・累計 {3 * q}か月の値なし) → 除外")
             continue
         key = (f"Q{q}", label)
         rec = periods.get(key)

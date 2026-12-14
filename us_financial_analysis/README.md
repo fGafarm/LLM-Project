@@ -39,15 +39,31 @@ PROJECT_ROOT=.. ../.venv/bin/python scripts/generate_us_tw_companies.py --market
 PROJECT_ROOT=.. ../.venv/bin/python scripts/generate_us_sector_medians.py
 ```
 
-`<銘柄一覧>` は 1行1銘柄。サイトに載っている会社だけを更新するなら index.json の英字ティッカーを書き出したもの。
+`<銘柄一覧>` は 1行1銘柄。サイトに載っている会社だけを更新するなら index.json の英字ティッカーを書き出したもの
+(2026-12-14 時点はサイト 513社 = S&P 500 + BDC 10社 + 追加11社。Berkshire 等は `BRK-B`・`BF-B` と書く)。
+
+- **新しい会社を足した時は generate_us_tw_companies.py を2回** (1回目は業種が空。業種表 us_ticker_sectors.json は
+  generate_us_sector_medians.py が作るので、その後にもう一度)
+- generate_us_sector_medians.py は、業種コード (SIC) の控え `StockFlow/scripts/cache/us_sic_cache.json` に無い会社を
+  SEC に問い合わせる (その時 backend/.env の連絡先を名乗りに入れる)。連絡先を送りたくない時は、先に
+  data.sec.gov/submissions の `sic` から控えを埋めておく
+- 会社のフォルダを入れ替える時は `*_llm_patch.json` (10-K 本文から補った項目。5社) を引き継ぐ
 
 変換の決まり (companyfacts_to_xbrl_store.py の冒頭に詳しく):
 - **SEC の年度ラベル (fy) は使わない**。誤記が多い (PPL は 2022〜24 年の 10-K が全部 fy=2021、Kroger は2本が同じ fy)。
   書類ごとの期末から年度を決め、期末日が合う値だけを採る
-- 四半期は期首からの累計 (日本と同じ)。何四半期目かは前年度末からの月数で決める (合併直後の会社は累計期間がずれる)
+- 四半期は期首からの累計 (日本と同じ)。何四半期目かは「次の年度末まで あと何か月か」で決める (決算期を変えた年も取り違えない)。
+  次の年度末がまだ無い最新の四半期だけ「前年度末からの月数」(合併直後の会社は累計期間がずれるため長さでは決めない)
+- 書類の期末は、その書類の貸借対照表の日付までに終わる期間から選ぶ (決算日後の配当決議などの期間を期末と取り違えない: TEL・BX)
 - 売上は契約収益 (RevenueFromContractWithCustomer) が基本。契約外の収益 (賃料・保険料・営業上の受取利息) を報告している会社か、
   総収益 Revenues が2倍以上の会社だけ Revenues を採る (Republic Services 等は Revenues に相殺前のグロスを入れているため無条件にはしない)
 - 10-K に通年の値が無く第4四半期だけある項目は「Q3累計 + Q4」で補い、`_q4_derived_fields` に記録 (L3Harris FY2025)
 - 1社に複数の銘柄 (GOOGL/GOOG、WFC と優先株) があるので、company_tickers.json は ticker で引く
+
+**SEC の companyfacts に入っていない書類がある** (2026-12-14 確認: 2026年に出た 10-Q・10-K 61件、33社。
+電力会社・REIT など複数の会社が1本で出す書類と、Citigroup・Exxon 等)。それらの期はサイトでも古いまま。
+data.sec.gov/submissions (提出書類の一覧) と突き合わせると分かる。書類そのもの (www.sec.gov/Archives) から取るには、
+名乗り (User-Agent) に連絡先メールが要る (連絡先なしだと 403「Undeclared Automated Tool」)。
+2020〜22年の BDC の書類は XBRL 自体が無い (BDC が財務諸表を XBRL で出すようになったのは 2022年ごろから)。
 
 旧 LLM 補完ツール (`llm_patch_extractor.py`) と Windows 用 bat は `../archive/` に移しました。
