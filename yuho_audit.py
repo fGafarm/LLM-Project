@@ -14,7 +14,8 @@ named で即日検知する。
   L0 MOUNT     : pdf_xbrl junction / xbrl_store / APIキー の存在 (欠落なら即 exit 2)
   L1 EDINET→ZIP: EDINET documents.json の提出一覧 (有報120/訂正130/半期160/訂正170,
                  上場企業のみ) に対し ZIP 原本が pdf_xbrl/{fy}/ 配下に実在するか
-  L2 ZIP→STORE : ZIP がある企業の xbrl_store 反映を判定
+  L2 ZIP→STORE : xbrl_store 反映を判定 (ZIP が手元に無くても store に当該 docID があれば OK。
+                 Actions の runner は前日までの ZIP を持たないため。NO_ZIP は ZIP も store も無い時だけ)
                  有報:   {fy}.json が存在 / source_file が当該docID / revenue 非空
                  半期:   {fy}_Q2.json 等が存在 (または後続の有報 {fy}.json で上書き済み)
 
@@ -385,24 +386,36 @@ def main() -> int:
             continue
         docs = expected_docs_for(date_str, results, industry_map)
         n_zip_ok = 0
+        n_store_only = 0
         date_miss = []
         for doc in docs:
             z = find_zip(doc)
+            status, detail = judge_store(doc, store_idx)
             if z is None:
+                # store に当該 docID が入っていれば、取込は前の run で済んでいる (ZIP が手元に無いだけ)。
+                # Actions の runner は毎回まっさらで、前日までの run が落とした ZIP を持たないため、
+                # ZIP を先に見ると「取込済みの書類」を毎日 NO_ZIP と数えていた (2026-12-14: 7日窓で32件すべてがこれ)。
+                # NO_ZIP (DL漏れ) は「ZIP も store も無い」時だけにする
+                if status in ("OK", "OK_SUPERSEDED"):
+                    n_store_only += 1
+                    buckets[status].append(detail or f"{doc['ticker']}")
+                    continue
                 label = "有報" if doc["doc_type"] in ANNUAL_TYPES else "半期"
                 buckets["NO_ZIP"].append(
                     f"{date_str} {doc['ticker']} {doc['name'][:14]} {label} {doc['doc_id']} ZIPなし")
                 date_miss.append(doc["ticker"])
                 continue
             n_zip_ok += 1
-            status, detail = judge_store(doc, store_idx)
             buckets[status].append(detail or f"{doc['ticker']}")
             if status not in ("OK", "OK_SUPERSEDED"):
                 date_miss.append(doc["ticker"])
         flag = "OK " if not date_miss else "MISS"
-        print(f"  [{flag}] {date_str}: 提出={len(docs):3d} ZIP={n_zip_ok:3d} 問題={len(date_miss)}"
+        print(f"  [{flag}] {date_str}: 提出={len(docs):3d} ZIP={n_zip_ok:3d}"
+              + (f" (+store反映済・ZIPは手元に無い {n_store_only})" if n_store_only else "")
+              + f" 問題={len(date_miss)}"
               + (f"  ({', '.join(sorted(set(date_miss))[:12])}{'...' if len(set(date_miss)) > 12 else ''})" if date_miss else ""))
-        per_date.append({"date": date_str, "expected": len(docs), "zip_ok": n_zip_ok, "problems": sorted(set(date_miss))})
+        per_date.append({"date": date_str, "expected": len(docs), "zip_ok": n_zip_ok, "store_only": n_store_only,
+                         "problems": sorted(set(date_miss))})
         if not args.offline:
             time.sleep(0.3)
 

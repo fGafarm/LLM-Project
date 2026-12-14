@@ -94,6 +94,7 @@ cd ~/dev/kinmyaku
 順序どおりに。**飛ばさない**:
 1. **場所の確認**: `health_check.py --local` → `pdf_xbrl` と store があるか (無ければ `ops/restore_from_ssd.sh`)
 2. **ZIP の有無**: `.venv/bin/python yuho_audit.py --days 30` → NO_ZIP (ダウンロード漏れ) と MISSING (抽出漏れ) を分ける
+   (NO_ZIP は「ZIP も store も無い」時だけ。store に当該書類が入っていれば ZIP が手元に無くても OK と数える — Actions の runner は前日までの ZIP を持たないため。2026-12-14 修正)
 3. **ダウンロード漏れ**: `.venv/bin/python daily_update.py --date YYYY-MM-DD --no-push` を該当日ごとに
 4. **抽出漏れ**: 壊れた残骸が疑われる年は **強制再抽出 (--skip-existing を外す)**:
    `.venv/bin/python financial_analysis_system/xbrl_batch_extractor.py --scan-folder pdf_xbrl --years <年>`

@@ -310,8 +310,11 @@ def check_schedule(rep: Report) -> None:
         cols = line.split("\t")
         if len(cols) == 3 and cols[2].startswith("com.kinmyaku."):
             jobs.append(cols)
+    # 毎朝の更新の「開始役」。未登録だと GitHub の予備 schedule 頼みになり 5〜14 時間遅れる
+    # (2026-12-12〜14 に README は「登録済み」なのに実は未登録で、OK 表示のまま見落とした)
+    if not any(label == "com.kinmyaku.trigger-daily" for _, _, label in jobs):
+        rep.add("SCHEDULE", WARN, "com.kinmyaku.trigger-daily が未登録 → 毎朝の更新が GitHub の予備 schedule 頼み (数時間遅れる)。登録手順は ops/README.md")
     if not jobs:
-        rep.add("SCHEDULE", OK, "launchd の定期ジョブは未登録 (毎日の更新は Actions が担当するので必須ではない。週次監査を自動化するなら ops/README.md)")
         return
     for pid, last_exit, label in jobs:
         if last_exit in ("0", "-"):
