@@ -1,7 +1,7 @@
 """
 【役割】台湾 TWSE/MOPS から財務を取得 → tw_xbrl_store
 【呼び出し元】手動
-【状態】休止中 (台湾ページは未公開。復活か撤去かは未決定)。一覧: README.md
+【状態】台湾ページは未公開 (公開はユーザー判断待ち)。2026-12-14 に四半期の取得を追加。一覧: README.md
 
 台湾証券取引所 (TWSE) OpenAPIからデータ取得
 APIキー不要・完全無料
@@ -18,12 +18,15 @@ Usage:
   python twse_data_fetcher.py              # 全上場企業取得
   python twse_data_fetcher.py 2330         # TSMC のみ
   python twse_data_fetcher.py 2330,2317    # 複数社
+  python twse_data_fetcher.py --quarters    # 第1〜第3四半期の過去分 (直近6年、MOPS) だけ
+  python twse_data_fetcher.py --quarters --from-raw  # 同じ。raw_mops/ の保存済み HTML から読み直す (ネットに行かない)
 """
 import json
 import ssl
 import sys
 import time
 import urllib.request
+from datetime import date
 from pathlib import Path
 
 # TWSE uses self-signed certificate chain
@@ -163,6 +166,9 @@ FIN_BS_MAPPING = {
 }
 
 
+FROM_RAW = False  # True: ネットに行かず raw_mops/ の保存済み HTML だけを読む (--from-raw)
+
+
 def fetch_mops_html(endpoint: str, year: int, season: int, typek: str = "sii") -> str:
     """MOPS AJAX APIからHTMLテーブルを取得 (過去年度対応)
     year: 民国暦 (e.g. 113 = 2024)
@@ -171,6 +177,9 @@ def fetch_mops_html(endpoint: str, year: int, season: int, typek: str = "sii") -
     """
     # 新版 mops.twse.com.tw は ajax_t163sb04/05 を遮断している。旧版ホスト mopsov が正
     # (2026-07-07 実測確認。旧版は予告なく廃止されうるため原本保全を必須とする)
+    raw_path = Path(__file__).resolve().parent / "raw_mops" / f"{endpoint}_{typek}_{year}Q{season}.html"
+    if FROM_RAW:
+        return raw_path.read_text(encoding="utf-8") if raw_path.exists() else ""
     url = f"https://mopsov.twse.com.tw/mops/web/{endpoint}"
     params = f"step=1&firstin=1&TYPEK={typek}&year={year}&season={season:02d}"
     print(f"  MOPS: {endpoint} year={year} Q{season}...")
@@ -571,7 +580,10 @@ def save_company(code: str, name: str, data: dict, valuation: dict | None = None
         if valuation:
             output["valuation"] = valuation
 
-        out_path = company_dir / f"{year}.json"
+        # 四半期 (quarter≠4) は {年}_Q{n}.json。以前は OpenAPI の最新四半期 (2026年Q1) を 2026.json に保存し、
+        # 年度のファイルと見分けがつかなかった
+        q = str(output["quarter"])
+        out_path = company_dir / (f"{year}.json" if q == "4" else f"{year}_Q{q}.json")
         out_path.write_text(
             json.dumps(output, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -580,11 +592,19 @@ def save_company(code: str, name: str, data: dict, valuation: dict | None = None
     return len(data)
 
 
+def latest_annual_roc(today: date | None = None) -> int:
+    """年報がそろっている最新の年度 (民国年)。年報の期限は翌年3月31日 → 4月以降は前年、それより前は前々年。
+    以前は current_roc = 114 を毎年手で書き換えていた"""
+    today = today or date.today()
+    ad = today.year - 1 if today >= date(today.year, 4, 1) else today.year - 2
+    return ad - 1911
+
+
 def fetch_historical_mops(years_back: int = 5) -> tuple[dict, dict]:
     """MOPS AJAX APIから過去年度のP/L・B/Sを取得"""
     import re
 
-    current_roc = 114  # 2025年 = 民国114年
+    current_roc = latest_annual_roc()
     pl_all = {}
     bs_all = {}
 
@@ -603,29 +623,8 @@ def fetch_historical_mops(years_back: int = 5) -> tuple[dict, dict]:
                 if not code:
                     continue
                 name = rec.get("公司名稱", "").strip()
-                data = {}
-                # MOPS field mapping
-                field_map = {
-                    "營業收入": "revenue",
-                    "營業成本": "cost_of_revenue",
-                    "營業毛利（毛損）": "gross_profit",
-                    "營業毛利(毛損)": "gross_profit",
-                    "營業費用": "operating_expenses",
-                    "營業利益（損失）": "operating_income",
-                    "營業利益(損失)": "operating_income",
-                    "稅前淨利（淨損）": "income_before_tax",
-                    "稅前淨利(淨損)": "income_before_tax",
-                    "本期淨利（淨損）": "net_income",
-                    "本期淨利(淨損)": "net_income",
-                    "基本每股盈餘（元）": "eps_basic",
-                    "基本每股盈餘(元)": "eps_basic",
-                }
-                for zh, en in field_map.items():
-                    val = parse_number(rec.get(zh, ""))
-                    if val is not None:
-                        if en != "eps_basic":
-                            val = val * 1000
-                        data[en] = val
+                # 共通の対応表 (金融業の項目名も含む。以前は一般業だけで、銀行・金控の純利益が空だった)
+                data = _map_record(rec, MOPS_PL_MAP, ("eps_basic",))
 
                 if code not in pl_all:
                     pl_all[code] = {"name": name, "years": {}}
@@ -643,28 +642,7 @@ def fetch_historical_mops(years_back: int = 5) -> tuple[dict, dict]:
                 if not code:
                     continue
                 name = rec.get("公司名稱", "").strip()
-                data = {}
-                field_map = {
-                    "流動資產": "current_assets",
-                    "非流動資產": "non_current_assets",
-                    "資產總額": "total_assets",
-                    "資產總計": "total_assets",
-                    "流動負債": "current_liabilities",
-                    "非流動負債": "non_current_liabilities",
-                    "負債總額": "total_liabilities",
-                    "負債總計": "total_liabilities",
-                    "股本": "share_capital",
-                    "保留盈餘": "retained_earnings",
-                    "權益總額": "total_equity",
-                    "權益總計": "total_equity",
-                    "每股參考淨值": "book_value_per_share",
-                }
-                for zh, en in field_map.items():
-                    val = parse_number(rec.get(zh, ""))
-                    if val is not None:
-                        if en not in ("book_value_per_share",):
-                            val = val * 1000
-                        data[en] = val
+                data = _map_record(rec, MOPS_BS_MAP, ("book_value_per_share",))
 
                 if code not in bs_all:
                     bs_all[code] = {"name": name, "years": {}}
@@ -677,7 +655,141 @@ def fetch_historical_mops(years_back: int = 5) -> tuple[dict, dict]:
     return pl_all, bs_all
 
 
+MOPS_PL_MAP = {
+    "營業收入": "revenue",
+    "營業成本": "cost_of_revenue",
+    "營業毛利（毛損）": "gross_profit",
+    "營業毛利(毛損)": "gross_profit",
+    "營業費用": "operating_expenses",
+    "營業利益（損失）": "operating_income",
+    "營業利益(損失)": "operating_income",
+    "稅前淨利（淨損）": "income_before_tax",
+    "稅前淨利(淨損)": "income_before_tax",
+    "本期淨利（淨損）": "net_income",
+    "本期淨利(淨損)": "net_income",
+    "基本每股盈餘（元）": "eps_basic",
+    "基本每股盈餘(元)": "eps_basic",
+    "所得稅費用（利益）": "income_tax",
+    # 金融業の表 (銀行・金控・証券・保険・その他で項目名が違う。年度の FIN_PL_MAPPING と同じ読み替え)
+    "本期稅後淨利（淨損）": "net_income",
+    "繼續營業單位稅前淨利（淨損）": "income_before_tax",
+    "繼續營業單位稅前損益": "income_before_tax",
+    "繼續營業單位稅前純益（純損）": "income_before_tax",
+    "利息淨收益": "net_interest_income",
+    "利息以外淨損益": "non_interest_income",
+    "利息以外淨收益": "non_interest_income",
+    "淨收益": "revenue",      # 金控のトップライン
+    "收益": "revenue",        # 証券
+    "收入": "revenue",        # その他
+    "營業利益": "operating_income",
+    "淨利（損）歸屬於母公司業主": "net_income_parent",
+    "淨利（淨損）歸屬於母公司業主": "net_income_parent",
+    "基本每股盈餘": "eps_basic",
+}
+MOPS_BS_MAP = {
+    "流動資產": "current_assets",
+    "非流動資產": "non_current_assets",
+    "資產總額": "total_assets",
+    "資產總計": "total_assets",
+    "流動負債": "current_liabilities",
+    "非流動負債": "non_current_liabilities",
+    "負債總額": "total_liabilities",
+    "負債總計": "total_liabilities",
+    "股本": "share_capital",
+    "保留盈餘": "retained_earnings",
+    "權益總額": "total_equity",
+    "權益總計": "total_equity",
+    "每股參考淨值": "book_value_per_share",
+}
+# 各四半期の申報期限 (一般行業。金融業はこれより遅い)。期限前の四半期は取らない
+SEASON_DEADLINE = {1: (5, 15), 2: (8, 14), 3: (11, 14)}
+
+
+def _map_record(rec: dict, fmap: dict, per_share: tuple) -> dict:
+    data = {}
+    for zh, en in fmap.items():
+        val = parse_number(rec.get(zh, ""))
+        if val is not None:
+            data[en] = val if en in per_share else val * 1000  # MOPS は仟元
+    return data
+
+
+def fetch_quarters_mops(years: int = 6, today: date | None = None) -> dict:
+    """MOPS の彙總報表から第1〜第3四半期 (期首からの累計) を取る。
+    → {code: {"name", "q": {(西暦年, 季): {"pl", "bs"}}}}"""
+    today = today or date.today()
+    cur = today.year - 1911
+    out: dict = {}
+    for roc in range(cur - years + 1, cur + 1):
+        for season in (1, 2, 3):
+            m, d = SEASON_DEADLINE[season]
+            if date(roc + 1911, m, d) >= today:
+                continue  # まだ期限が来ていない
+            ad = roc + 1911
+            for endpoint, fmap, per_share, key in (
+                ("ajax_t163sb04", MOPS_PL_MAP, ("eps_basic",), "pl"),
+                ("ajax_t163sb05", MOPS_BS_MAP, ("book_value_per_share",), "bs"),
+            ):
+                html = fetch_mops_html(endpoint, roc, season)
+                recs = parse_mops_table(html) if html else []
+                print(f"    {ad}Q{season} {key}: {len(recs)} records")
+                for rec in recs:
+                    code = rec.get("公司代號", "").strip()
+                    if not code:
+                        continue
+                    c = out.setdefault(code, {"name": rec.get("公司名稱", "").strip(), "q": {}})
+                    c["q"].setdefault((ad, season), {"pl": {}, "bs": {}})[key].update(_map_record(rec, fmap, per_share))
+                if not FROM_RAW:
+                    time.sleep(3)  # rate limit
+    return out
+
+
+def main_quarters(filter_codes: set | None, years: int):
+    """四半期の過去分だけを取り、tw_xbrl_store/{code}_{社名}/{年}_Q{n}.json に保存する (年度のファイルは触らない)。
+    会社のフォルダは既存のものを使う (社名の表記ゆれで二重にしない)"""
+    print(f"=== TWSE quarters (MOPS, {years} years) ===")
+    data = fetch_quarters_mops(years)
+    existing = {d.name.split("_", 1)[0]: d for d in OUTPUT_DIR.iterdir() if d.is_dir()} if OUTPUT_DIR.exists() else {}
+    saved = files = 0
+    for code in sorted(data):
+        if filter_codes and code not in filter_codes:
+            continue
+        c = data[code]
+        d = existing.get(code)
+        name = d.name.split("_", 1)[1] if d and "_" in d.name else c["name"]
+        quarters = {}
+        for (ad, season), v in c["q"].items():
+            if v["pl"] or v["bs"]:
+                quarters[(ad, season)] = v
+        if not quarters:
+            continue
+        company_dir = d or (OUTPUT_DIR / f"{code}_{name}")
+        company_dir.mkdir(parents=True, exist_ok=True)
+        for (ad, season), v in quarters.items():
+            output = {
+                "company_code": code, "company_name": name, "fiscal_year": ad, "quarter": season,
+                "market": "TWSE", "currency": "TWD", "unit": "NTD",
+                "data": {**v["pl"], **v["bs"]}, "derivedMetrics": calculate_derived(v),
+                "source": "MOPS 彙總報表 (期首からの累計)",
+            }
+            (company_dir / f"{ad}_Q{season}.json").write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
+            files += 1
+        saved += 1
+    print(f"\nDone: {saved} companies, {files} quarter files → {OUTPUT_DIR}")
+
+
 def main():
+    if "--quarters" in sys.argv:
+        global FROM_RAW
+        FROM_RAW = "--from-raw" in sys.argv
+        rest = [a for a in sys.argv[1:] if not a.startswith("--")]
+        years = 6
+        if "--years" in sys.argv:
+            years = int(sys.argv[sys.argv.index("--years") + 1])
+            rest = [a for a in rest if a != str(years)]
+        codes = set(t.strip() for t in rest[0].split(",")) if rest else None
+        main_quarters(codes, years)
+        return
     arg = sys.argv[1] if len(sys.argv) > 1 else "ALL"
     filter_codes = None
     if arg != "ALL":
