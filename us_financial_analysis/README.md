@@ -7,7 +7,8 @@
 |---|---|---|
 | `config.py` | 共通設定 (SEC の User-Agent・データ置き場) | 連絡先メールは `backend/.env` の `SEC_CONTACT_EMAIL`、生データの置き場は `EDGAR_DATA_DIR` (既定 `edgar_data/`・git 管理外) |
 | `sp500_tickers.py` | S&P500 銘柄リスト `sp500.txt` を作る | 手動ツール |
-| `companyfacts_to_xbrl_store.py` | SEC companyfacts → `us_xbrl_store/` | 手動ツール。TARGET_YEARS が 2025 まで |
+| `fetch_companyfacts.py` | SEC から companyfacts (会社ごとの全数値) を取り直す → `edgar_data/companyfacts/` | 手動。`--no-contact` で連絡先なしの UA (data.sec.gov はこれで通る)。2026-12-13 追加 |
+| `companyfacts_to_xbrl_store.py` | SEC companyfacts → `us_xbrl_store/` (年次 `{年}.json` + 四半期累計 `{年}_Q{n}.json`) | 手動。2026-12-14 改修: 取れる全年 (2009〜)・10-Q の四半期・期末日と提出日。年度は「期末の年」(日本の〇年〇月期と同じ) |
 | `us_tag_mapping.py` | US-GAAP タグ → 内部項目名の対応表 | 上から import |
 | `edgar_10k_downloader.py` | 10-K 原本のダウンロード | 手動ツール。保存先は `edgar_data/` |
 | `section_splitter.py` | 10-K を Item ごとに分割するライブラリ | us_analyzer から import |
@@ -19,11 +20,34 @@
 サイト用 JSON にするのは `StockFlow/scripts/generate_us_tw_companies.py`。
 
 **SEC の生データは `edgar_data/` にあります** (2026-12-06 に外付け SSD の旧 E:/PDF/US Company から取込。
-companyfacts 19,293社・company_tickers.json・10-K 原本 503社、計 19GB)。ただし **中身は 2026-03-07 時点**。
+companyfacts 19,293社・company_tickers.json・10-K 原本 503社、計 19GB)。ただし 中身は 2026-03-07 時点だったが、**2026-12-13・14 にサイト掲載の447社分を取り直した** (下の更新手順)。
 米国企業を新しい決算で更新するときは、SEC から取り直してから `companyfacts_to_xbrl_store.py` を実行します:
 `company_tickers.json` (https://www.sec.gov/files/company_tickers.json) と companyfacts 一式
 (https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zip を展開した `CIK##########.json`) を
 `edgar_data/` と `edgar_data/companyfacts/` に上書きで置く。
 SEC へのアクセスには User-Agent に連絡先が必要なので、`backend/.env` の `SEC_CONTACT_EMAIL` を設定しておくこと。
+
+## 米国企業の更新手順 (2026-12-14)
+
+```bash
+cd us_financial_analysis
+../.venv/bin/python fetch_companyfacts.py --no-contact --tickers-file <銘柄一覧> --summary ../logs/us_refresh_YYYYMMDD/fetch_summary.json
+../.venv/bin/python companyfacts_to_xbrl_store.py --tickers-file <銘柄一覧> --report ../logs/us_refresh_YYYYMMDD/convert_report.json
+cd ../StockFlow
+PROJECT_ROOT=.. ../.venv/bin/python scripts/generate_us_tw_companies.py --market US --tickers-file <銘柄一覧>
+(cd frontend && ../../.venv/bin/python scripts/generate_metrics_summary.py)
+PROJECT_ROOT=.. ../.venv/bin/python scripts/generate_us_sector_medians.py
+```
+
+`<銘柄一覧>` は 1行1銘柄。サイトに載っている会社だけを更新するなら index.json の英字ティッカーを書き出したもの。
+
+変換の決まり (companyfacts_to_xbrl_store.py の冒頭に詳しく):
+- **SEC の年度ラベル (fy) は使わない**。誤記が多い (PPL は 2022〜24 年の 10-K が全部 fy=2021、Kroger は2本が同じ fy)。
+  書類ごとの期末から年度を決め、期末日が合う値だけを採る
+- 四半期は期首からの累計 (日本と同じ)。何四半期目かは前年度末からの月数で決める (合併直後の会社は累計期間がずれる)
+- 売上は契約収益 (RevenueFromContractWithCustomer) が基本。契約外の収益 (賃料・保険料・営業上の受取利息) を報告している会社か、
+  総収益 Revenues が2倍以上の会社だけ Revenues を採る (Republic Services 等は Revenues に相殺前のグロスを入れているため無条件にはしない)
+- 10-K に通年の値が無く第4四半期だけある項目は「Q3累計 + Q4」で補い、`_q4_derived_fields` に記録 (L3Harris FY2025)
+- 1社に複数の銘柄 (GOOGL/GOOG、WFC と優先株) があるので、company_tickers.json は ticker で引く
 
 旧 LLM 補完ツール (`llm_patch_extractor.py`) と Windows 用 bat は `../archive/` に移しました。

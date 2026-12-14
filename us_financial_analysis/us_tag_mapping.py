@@ -89,6 +89,8 @@ PL_TAGS = {
     "net_income": [
         "NetIncomeLoss",
         "ProfitLoss",
+        # 最後の手段: Booking は FY2025 の 10-K で NetIncomeLoss を使わずこれだけで報告 (2026-12-14 実測)
+        "NetIncomeLossAvailableToCommonStockholdersBasic",
     ],
     "net_income_attributable": [
         "NetIncomeLossAvailableToCommonStockholdersBasic",

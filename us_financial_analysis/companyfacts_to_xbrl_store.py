@@ -1,260 +1,406 @@
 """
-【役割】SEC companyfacts → us_xbrl_store
-【呼び出し元】手動
-【状態】手動ツール (TARGET_YEARS が 2025 まで)。一覧: us_financial_analysis/README.md
+【役割】SEC companyfacts → us_xbrl_store (年次 {fy}.json + 四半期累計 {fy}_Q{n}.json)
+【呼び出し元】手動 (fetch_companyfacts.py で取り直した後)
+【状態】2026-12-14 改修: 年度は取れる全年 (2009〜)・10-Q の四半期 (累計)・期末日と提出日を保存。一覧: us_financial_analysis/README.md
 
-companyfacts → us_xbrl_store 変換スクリプト
+SEC EDGAR companyfacts (1ファイル/CIK, 全年度混在) を日本側 xbrl_store と同じ構造に変換する。
 
-SEC EDGAR companyfacts (1ファイル/CIK, 全年度混在) を
-日本側 xbrl_store と同じ構造 (1ファイル/年度) に変換する。
+出力: {out}/{ticker}_{company_name}/{fy}.json      年次 (10-K)
+      {out}/{ticker}_{company_name}/{fy}_Q{n}.json 四半期 (10-Q、期首からの累計。日本の四半期と同じ)
+構造: {"company_code", "fiscal_year", ["quarter"], "period_end", "filed", "data": {field: value}}
+  fiscal_year = 期末の年 (日本の「〇年〇月期」と同じ。Apple の 2026 = 2026年9月期、Kroger の 2026 = 2026年1月期)。
+                四半期は、その四半期が属する年度の期末の年
+  period_end  = その期の期末日 / filed = その期の書類 (10-K・10-Q) の最初の提出日
 
-出力: us_xbrl_store/{ticker}_{company_name}/{year}.json
-構造: {"company_code": ticker, "fiscal_year": year, "data": {field: value, ...}}
+値の選び方 (2026-12-14 に厳しくした):
+  まず「その期の期末日」を書類の中の期間から決め (年次=10〜14か月の期間の最も新しい期末、
+  四半期=3n か月の累計期間の最も新しい期末)、期末日が ±7日で一致する値だけを採る。
+  旧版は「fy が一致する中で最も新しい期末」を採っていたため、会社が途中でタグを変えた年に
+  前年の比較数字を今年の値として拾うことがあった。
 
 Usage:
-    python companyfacts_to_xbrl_store.py                 # 全社変換
-    python companyfacts_to_xbrl_store.py --ticker AAPL   # 1社のみ
-    python companyfacts_to_xbrl_store.py --sp500          # S&P500のみ
+    python companyfacts_to_xbrl_store.py --tickers-file sp500.txt            # 指定銘柄
+    python companyfacts_to_xbrl_store.py --tickers AAPL,MSFT --out /tmp/x     # 試し書き
+    python companyfacts_to_xbrl_store.py --sp500                               # sp500.txt (互換)
 """
 
-import json
-import sys
-import re
 import argparse
+import json
+import re
+import sys
+from datetime import datetime, timedelta
 from pathlib import Path
-from datetime import datetime
 
-from config import (
-    COMPANYFACTS_DIR, COMPANY_TICKERS_FILE, US_XBRL_STORE, TARGET_YEARS
-)
+from config import COMPANYFACTS_DIR, COMPANY_TICKERS_FILE, US_XBRL_STORE
 from us_tag_mapping import ALL_TAGS
 
+FIRST_YEAR = 2009          # SEC の XBRL 義務化 (大企業 2009〜)。これより前は companyfacts にほぼ無い
+UNIT_ORDER = ["USD", "shares", "USD/shares", "pure"]
+TOLERANCE_DAYS = 7         # 52/53週決算の期末ずれ
 
-def load_ticker_map() -> dict:
-    """company_tickers.json → {cik_int: {ticker, title}} mapping"""
+
+def load_tickers() -> tuple[dict, dict]:
+    """company_tickers.json → ({TICKER: (cik, title)}, {cik: 最初の ticker})。
+    1社に複数の銘柄 (GOOGL/GOOG・WFC と優先株 WFC-PA 等) があるので ticker で引く
+    (旧版は cik で引き、最後に出た優先株の ticker で上書きされ WFC・MS 等 11社が引けなかった)"""
     with open(COMPANY_TICKERS_FILE, "r", encoding="utf-8") as f:
         raw = json.load(f)
-    result = {}
+    by_ticker, primary = {}, {}
     for entry in raw.values():
-        cik = entry.get("cik_str")
-        if cik:
-            result[int(cik)] = {
-                "ticker": entry.get("ticker", ""),
-                "title": entry.get("title", ""),
-            }
-    return result
+        cik, t = entry.get("cik_str"), str(entry.get("ticker", "")).upper()
+        if not cik or not t:
+            continue
+        hit = (int(cik), entry.get("title", ""))
+        for k in (t, t.replace("-", "."), t.replace(".", "-")):
+            by_ticker.setdefault(k, hit)
+        primary.setdefault(int(cik), t)
+    return by_ticker, primary
 
 
 def sanitize_name(name: str) -> str:
-    """Company name → safe directory name"""
     name = re.sub(r'[<>:"/\\|?*]', '', name)
     name = re.sub(r'\s+', '_', name.strip())
-    return name[:80]
+    # 末尾の「.」は落とす (旧 store は Windows で作られ、Windows がフォルダ名末尾の「.」を消していた。
+    # 名前をそろえないと同じ会社のフォルダが2つになる: AAPL_Apple_Inc と AAPL_Apple_Inc.)
+    return name[:80].rstrip(". ")
 
 
-def extract_annual_value(entries: list, fiscal_year: int) -> float | None:
-    """
-    Given a list of XBRL fact entries for a tag, extract the annual (FY) value
-    for the specified fiscal year.
-
-    Handles duplicates by preferring:
-    1. fp == "FY" (annual filing)
-    2. Most recent 'filed' date (amendment supersedes original)
-    3. frame containing "CY{year}" for instant-type facts
-    """
-    candidates = []
-
-    for e in entries:
-        fy = e.get("fy")
-        fp = e.get("fp", "")
-
-        # Match fiscal year
-        if fy != fiscal_year:
-            continue
-
-        # Only annual filings
-        if fp != "FY":
-            continue
-
-        val = e.get("val")
-        if val is None:
-            continue
-
-        # For duration facts, check the period covers ~12 months
-        start = e.get("start", "")
-        end = e.get("end", "")
-        filed = e.get("filed", "")
-
-        # Calculate period length if available
-        months = 12
-        if start and end:
-            try:
-                d_start = datetime.strptime(start, "%Y-%m-%d")
-                d_end = datetime.strptime(end, "%Y-%m-%d")
-                months = round((d_end - d_start).days / 30)
-            except ValueError:
-                pass
-
-        candidates.append({
-            "val": val,
-            "filed": filed,
-            "months": months,
-            "end": end,
-        })
-
-    if not candidates:
+def _d(s: str):
+    try:
+        return datetime.strptime(s, "%Y-%m-%d")
+    except (TypeError, ValueError):
         return None
 
-    # Prefer full-year (10-14 months) entries
-    annual = [c for c in candidates if 10 <= c["months"] <= 14]
-    if annual:
-        candidates = annual
 
-    # Pick the entry whose period end date is latest (= current FY's own data,
-    # not prior-year comparison figures that share the same fy tag).
-    # Break ties by most recently filed (handles amendments/restatements).
-    candidates.sort(key=lambda c: (c["end"], c["filed"]), reverse=True)
-    return candidates[0]["val"]
+def _months(e: dict) -> int | None:
+    """期間の長さ (か月)。時点の値 (start なし) は None"""
+    s, t = _d(e.get("start")), _d(e.get("end"))
+    if not s or not t:
+        return None
+    return round((t - s).days / 30.44)
 
 
-def convert_company(cik: int, ticker: str, company_name: str) -> dict:
-    """Convert one company's companyfacts to per-year xbrl_store format."""
-    cik_padded = f"CIK{cik:010d}"
-    filepath = COMPANYFACTS_DIR / f"{cik_padded}.json"
+def _shift_year(end: str) -> int:
+    """期末日の「年」。1月上旬に終わる 52/53週決算 (例 2026-01-03 = 2025年度) を前年に寄せるため2週間戻す"""
+    return (_d(end) - timedelta(days=14)).year
 
-    if not filepath.exists():
-        return {}
 
-    with open(filepath, "r", encoding="utf-8") as f:
-        data = json.load(f)
+def _iter_facts(usgaap: dict, ifrs: dict):
+    for src in (usgaap, ifrs):
+        for tag in src.values():
+            for arr in tag.get("units", {}).values():
+                yield from arr
 
+
+def find_periods(usgaap: dict, ifrs: dict) -> tuple[dict, list[str]]:
+    """書類 (accn) ごとに「その書類の本来の期間」を決め、期間 → 書類の対応を作る。
+    SEC の fy ラベルは信用しない (PPL は 2022〜24 年の 10-K すべてが fy=2021 だった)。
+
+    年次: 10-K の中で 10〜14 か月の期間の最も新しい期末 = その書類の期末。
+          年度の呼び方は全社一律で「期末の年」(日本の「2026年1月期」と同じ。1月上旬に終わる 52/53週決算は前年)。
+          会社自身の呼び方 (fy) は使わない: 誤記が多く (PPL は 2022〜24 年の 10-K が全部 fy=2021、
+          Kroger は 2025-02 期末と 2026-01 期末の両方が fy=2025)、会社ごとに期末年と1年ずれる流儀もある
+    四半期: 10-Q の中の最も新しい期末と、そこで終わる最長の期間 (3/6/9 か月の累計) から Q1〜Q3。
+          年度は「その後に来る年度末」の年度。まだ年度末が来ていなければ前年度 + 1
+    → ({("FY"|"Q1".., 年度): {"end", "filed", "accns"}}, 警告)"""
+    acc: dict[str, dict] = {}
+    for e in _iter_facts(usgaap, ifrs):
+        form = e.get("form") or ""
+        if not (form.startswith("10-K") or form.startswith("10-Q")):
+            continue
+        a = acc.setdefault(e.get("accn", ""), {"form": form, "filed": e.get("filed", ""), "fys": {}, "durs": []})
+        if e.get("fy"):
+            a["fys"][e["fy"]] = a["fys"].get(e["fy"], 0) + 1
+        m = _months(e)
+        if m is not None:
+            a["durs"].append((e.get("end", ""), m))
+    warns: list[str] = []
+
+    # ---- 年次 ----
+    annual: dict[str, dict] = {}   # 期末日 → {"filed", "accns", "fy"}
+    for accn, a in acc.items():
+        if not a["form"].startswith("10-K"):
+            continue
+        ends = [end for end, m in a["durs"] if 10 <= m <= 14]
+        if not ends:
+            continue  # 移行期間だけの 10-KT 等
+        end = max(ends)
+        key = next((k for k in annual if abs((_d(k) - _d(end)).days) <= TOLERANCE_DAYS), end)
+        rec = annual.setdefault(key, {"filed": a["filed"], "accns": []})
+        rec["accns"].append(accn)
+        rec["filed"] = min(rec["filed"], a["filed"])
+    # 10-K が SEC のデータに無い年 (SPGI の 2024 年度など) は、翌年の 10-K の前年比較の期間で補う。
+    # 決算期の周期 (既知の期末から ほぼ n 年) に合う期末だけを採る (途中の12か月の参考数字を拾わない)
+    known = sorted(annual)
+    for accn, a in acc.items():
+        if not a["form"].startswith("10-K"):
+            continue
+        for end, m in a["durs"]:
+            if not (10 <= m <= 14) or any(abs((_d(k) - _d(end)).days) <= TOLERANCE_DAYS for k in annual):
+                continue
+            if any(any(abs(abs((_d(k) - _d(end)).days) - round(365.25 * n)) <= 10 for n in (1, 2, 3)) for k in known):
+                annual[end] = {"filed": "", "accns": []}
+    periods: dict[tuple[str, int], dict] = {}
+    label_of_end: dict[str, int] = {}
+    for end in sorted(annual):
+        label = _shift_year(end)
+        if ("FY", label) in periods:
+            warns.append(f"年度 {label} に期末が2つ ({periods[('FY', label)]['end']} / {end}) → 新しい方を採用")
+        if ("FY", label) in periods and not annual[end]["accns"]:
+            continue  # 補った期間より、書類のある期間を優先
+        periods[("FY", label)] = {"end": end, "filed": annual[end]["filed"] or None, "accns": annual[end]["accns"]}
+        label_of_end[end] = label
+    annual_ends = sorted(label_of_end)
+
+    # ---- 四半期 ----
+    for accn, a in acc.items():
+        if not a["form"].startswith("10-Q") or not a["durs"]:
+            continue
+        end = max(e for e, m in a["durs"] if m <= 10) if any(m <= 10 for _, m in a["durs"]) else None
+        if not end:
+            continue
+        lens = {m for e, m in a["durs"] if abs((_d(e) - _d(end)).days) <= TOLERANCE_DAYS}
+        nxt = [x for x in annual_ends if _d(x) >= _d(end) + timedelta(days=TOLERANCE_DAYS)]
+        prv = [x for x in annual_ends if _d(x) < _d(end) - timedelta(days=TOLERANCE_DAYS)]
+        if prv:
+            # 何四半期目かは「前年度末から何か月か」で決める (合併直後の会社は累計期間が年度の途中から始まり、
+            # 長さで決めると取り違える: PSKY の 2026-03 期末は 8か月の期間を持つが Q1)
+            gap = round((_d(end) - _d(prv[-1])).days / 30.44)
+            q = round(gap / 3)
+            if q not in (1, 2, 3) or abs(gap - 3 * q) > 1 or not any(abs(m - 3 * q) <= 1 for m in lens):
+                warns.append(f"10-Q {accn} 期末 {end} が前年度末 {prv[-1]} から {gap}か月 (累計 {3 * q}か月の値なし) → 除外")
+                continue
+        else:
+            q = round(max(m for m in lens if m <= 10) / 3) if any(m <= 10 for m in lens) else 0
+            if q not in (1, 2, 3):
+                continue
+        if nxt and (_d(nxt[0]) - _d(end)).days < 370:
+            label = label_of_end[nxt[0]]
+        elif prv:
+            label = label_of_end[prv[-1]] + 1
+        elif a["fys"]:
+            label = max(a["fys"], key=a["fys"].get)
+        else:
+            continue
+        key = (f"Q{q}", label)
+        rec = periods.get(key)
+        if rec and abs((_d(rec["end"]) - _d(end)).days) > TOLERANCE_DAYS:
+            # 同じ年度・四半期に別の期末 = 決算期変更の前後。新しい方を採る
+            if end <= rec["end"]:
+                continue
+            rec = None
+        if rec is None:
+            periods[key] = {"end": end, "filed": a["filed"], "accns": [accn]}
+        else:
+            rec["accns"].append(accn)
+            rec["filed"] = min(rec["filed"], a["filed"])
+    return periods, warns
+
+
+def _pick(entries: list, accns: set | None, end: str, lo: int, hi: int, latest: bool):
+    pe = _d(end)
+    cands = []
+    for e in entries:
+        if e.get("val") is None:
+            continue
+        if accns is not None and e.get("accn") not in accns:
+            continue
+        form = e.get("form") or ""
+        if not (form.startswith("10-K") or form.startswith("10-Q")):
+            continue
+        t = _d(e.get("end"))
+        if not t or abs((t - pe).days) > TOLERANCE_DAYS:
+            continue
+        m = _months(e)
+        if m is not None and not (lo <= m <= hi):
+            continue  # 四半期の「3か月だけ」の値など (累計にそろえる)
+        cands.append(e)
+    if not cands:
+        return None
+    # 自分の書類の中では訂正 (後の提出) を優先。他の書類から補う時は最も早い提出 (= 当時の数字に近い)
+    cands.sort(key=lambda e: e.get("filed", ""), reverse=latest)
+    return cands[0]["val"]
+
+
+# 契約外の収益がある証拠になる項目 (extract_period の総収益の判断に使う)
+NON_CONTRACT_TAGS = ("RevenueNotFromContractWithCustomer", "OperatingLeaseLeaseIncome", "OperatingLeasesIncomeStatementLeaseRevenue",
+                     "PremiumsEarnedNet", "InterestAndDividendIncomeOperating", "InterestIncomeOperating")
+
+
+def extract_period(usgaap: dict, ifrs: dict, kind: str, period: dict) -> dict:
+    non_contract = any(t in usgaap for t in NON_CONTRACT_TAGS)
+    lo, hi = (10, 14) if kind == "FY" else (3 * int(kind[1]) - 1, 3 * int(kind[1]) + 1)
+    own = set(period["accns"])
+
+    def first_value(own_only: bool, tags: list[str]):
+        for tag_name in tags:
+            tag = usgaap.get(tag_name) or ifrs.get(tag_name)
+            if not tag:
+                continue
+            units = tag.get("units", {})
+            for u in UNIT_ORDER:
+                if u in units:
+                    v = _pick(units[u], own if own_only else None, period["end"], lo, hi, latest=own_only)
+                    if v is not None:
+                        return v
+        return None
+
+    out = {}
+    for field, tags in ALL_TAGS.items():
+        # まずその期の書類 (原本+訂正) から。無ければ後の書類の比較数字で補う
+        v = first_value(True, tags)
+        if v is None:
+            v = first_value(False, tags)
+        if v is not None:
+            out[field] = v
+    # 過少計上修正: RevenueFromContractWithCustomer* は ASC606 の契約収益だけで、保険料・賃料・金利等を含まない。
+    # 総収益 Revenues の方が大きく、かつ「契約外の収益がある」証拠がある時だけ Revenues を採る:
+    #   ① 契約外の収益の項目 (賃料・保険料・営業上の受取利息・RevenueNotFromContract) を報告している
+    #      (2026-07-11 はバークシャー型 = RevenueNotFromContract だけ。AvalonBay は賃料 2.91B・契約収益 0.007B で漏れていた)
+    #   ② Revenues が契約収益の2倍以上 (契約収益が明らかに一部だけ: Charter・GE・Humana 等)
+    # 無条件にしないのは、Revenues に相殺前のグロスを入れる会社があるため (Republic Services 18.42B vs 売上 16.03B、Hasbro)
+    if "revenue" in out:
+        total = first_value(True, ["Revenues"]) or first_value(False, ["Revenues"])
+        if total and total > out["revenue"] and (non_contract or total >= 2 * out["revenue"]):
+            out["revenue"] = total
+    return out
+
+
+# 通年の値が無い期間項目を「第3四半期までの累計 + 第4四半期 (10-K の3か月)」で補う対象 (金額の損益・CF だけ。
+# 1株当たり・株数・比率は足せないので除く)
+from us_tag_mapping import PL_TAGS, CF_TAGS  # noqa: E402
+SUMMABLE = [f for f in {**PL_TAGS, **CF_TAGS} if not any(k in f for k in ("eps", "per_share", "shares", "ratio", "rate"))]
+
+
+def fill_from_q4(usgaap: dict, ifrs: dict, annual: dict, fy_period: dict, q3: dict, q3_period: dict) -> list[str]:
+    """L3Harris FY2025 のように、10-K に通年の売上が無く第4四半期 (3か月) だけある会社の補完。
+    Q3 累計の期末と年度末の間が3か月の時だけ使う。補った項目名を返す"""
+    gap = round((_d(fy_period["end"]) - _d(q3_period["end"])).days / 30.44)
+    if gap != 3:
+        return []
+    filled = []
+    own = set(fy_period["accns"])
+    for field in SUMMABLE:
+        if field in annual or field not in q3:
+            continue
+        for tag_name in ALL_TAGS[field]:
+            tag = usgaap.get(tag_name) or ifrs.get(tag_name)
+            if not tag or "USD" not in tag.get("units", {}):
+                continue
+            v = _pick(tag["units"]["USD"], own, fy_period["end"], 2, 4, latest=True)
+            if v is None:
+                continue
+            base = q3[field]
+            # 歯止め: L3Harris FY2025 の「第4四半期」219億ドルは、実は通年の値に誤った開始日が付いたもの
+            # (9か月累計 162億ドルより大きい)。足すと 381億ドルになる
+            if base > 0 and v >= 0:
+                if 1.15 * base <= v <= 1.6 * base:
+                    annual[field] = v              # 日付を誤った通年の値
+                elif v <= 0.8 * base:
+                    annual[field] = base + v       # 普通の第4四半期
+                else:
+                    break                          # 判断できない → 補わない
+                filled.append(field)
+            break
+    return filled
+
+
+def convert_company(cik: int) -> tuple[dict, list[str]]:
+    """→ ({(fy, "FY"|"Q1"..): {"period_end", "filed", "data"}}, 警告)"""
+    path = COMPANYFACTS_DIR / f"CIK{cik:010d}.json"
+    if not path.exists():
+        return {}, ["companyfacts なし"]
+    data = json.loads(path.read_text(encoding="utf-8"))
     facts = data.get("facts", {})
-    usgaap = facts.get("us-gaap", {})
-
-    # Also check IFRS (some US-listed companies use IFRS)
-    ifrs = facts.get("ifrs-full", {})
-
-    years_data = {}
-
-    for year in TARGET_YEARS:
-        extracted = {}
-
-        for internal_field, tag_list in ALL_TAGS.items():
-            for tag_name in tag_list:
-                # Try US-GAAP first, then IFRS
-                tag_data = usgaap.get(tag_name) or ifrs.get(tag_name)
-                if not tag_data:
-                    continue
-
-                units = tag_data.get("units", {})
-                # Try USD first, then shares, then USD/shares
-                for unit_key in ["USD", "shares", "USD/shares", "pure"]:
-                    if unit_key in units:
-                        val = extract_annual_value(units[unit_key], year)
-                        if val is not None:
-                            extracted[internal_field] = val
-                            break
-                if internal_field in extracted:
-                    break
-
-        # 過少計上修正 (2026-07-11): RevenueFromContractWithCustomer* は ASC606 契約収益のみで、
-        # 保険料・リース等の非契約収益 (RevenueNotFromContractWithCustomer) を含まない。
-        # 非契約収益が併存する会社に限り総収益タグ Revenues を優先する。
-        # 実測: バークシャー FY2024 = 249.7B(RFCWC) + 121.7B(NotFromContract) = 371.4B(Revenues) 完全一致
-        if "revenue" in extracted and "RevenueNotFromContractWithCustomer" in usgaap:
-            rev_tag = usgaap.get("Revenues") or {}
-            total = extract_annual_value(rev_tag.get("units", {}).get("USD", []), year)
-            if total and total > extracted["revenue"]:
-                extracted["revenue"] = total
-
-        if extracted:
-            years_data[year] = extracted
-
-    return years_data
+    usgaap, ifrs = facts.get("us-gaap", {}), facts.get("ifrs-full", {})
+    periods, warns = find_periods(usgaap, ifrs)
+    out = {}
+    for (kind, fy), p in sorted(periods.items(), key=lambda x: (x[0][1], x[0][0])):
+        if fy < FIRST_YEAR:
+            continue
+        vals = extract_period(usgaap, ifrs, kind, p)
+        if vals:
+            out[(fy, kind)] = {"period_end": p["end"], "filed": p["filed"], "data": vals}
+    for (fy, kind), rec in out.items():
+        q3 = out.get((fy, "Q3"))
+        if kind == "FY" and q3:
+            filled = fill_from_q4(usgaap, ifrs, rec["data"], periods[("FY", fy)], q3["data"], periods[("Q3", fy)])
+            if filled:
+                rec["data"]["_q4_derived_fields"] = filled
+                warns.append(f"{fy} 通年の値が無い {len(filled)} 項目を Q3累計+Q4 で補完 ({', '.join(filled[:5])})")
+    return out, warns
 
 
-def save_company(ticker: str, company_name: str, years_data: dict):
-    """Save converted data to us_xbrl_store/{ticker}_{name}/{year}.json"""
-    safe_name = sanitize_name(company_name)
-    company_dir = US_XBRL_STORE / f"{ticker}_{safe_name}"
-    company_dir.mkdir(parents=True, exist_ok=True)
-
-    for year, data in years_data.items():
-        output = {
-            "company_code": ticker,
-            "fiscal_year": year,
-            "data": data,
-        }
-        outpath = company_dir / f"{year}.json"
-        with open(outpath, "w", encoding="utf-8") as f:
-            json.dump(output, f, ensure_ascii=False, separators=(",", ":"))
+def save_company(out_root: Path, ticker: str, company_name: str, periods: dict) -> int:
+    d = out_root / f"{ticker}_{sanitize_name(company_name)}"
+    d.mkdir(parents=True, exist_ok=True)
+    n = 0
+    for (fy, fp), p in periods.items():
+        doc = {"company_code": ticker, "fiscal_year": fy}
+        if fp != "FY":
+            doc["quarter"] = int(fp[1])
+        doc.update({"period_end": p["period_end"], "filed": p["filed"], "data": p["data"]})
+        name = f"{fy}.json" if fp == "FY" else f"{fy}_{fp}.json"
+        (d / name).write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        n += 1
+    return n
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Convert companyfacts to xbrl_store format")
-    parser.add_argument("--ticker", type=str, help="Convert single ticker (e.g., AAPL)")
-    parser.add_argument("--sp500", action="store_true", help="S&P 500 only (requires sp500 list)")
-    parser.add_argument("--limit", type=int, default=0, help="Limit number of companies")
-    args = parser.parse_args()
+    ap = argparse.ArgumentParser(description="companyfacts → us_xbrl_store (年次+四半期)")
+    ap.add_argument("--ticker", help="1社 (互換)")
+    ap.add_argument("--tickers", help="カンマ区切り")
+    ap.add_argument("--tickers-file", help="1行1銘柄のファイル")
+    ap.add_argument("--sp500", action="store_true", help="sp500.txt (互換)")
+    ap.add_argument("--out", default=str(US_XBRL_STORE), help="出力先 (既定 us_xbrl_store)")
+    ap.add_argument("--report", help="社ごとの結果 (期数・警告) を JSON で書く")
+    args = ap.parse_args()
 
-    print("Loading ticker map...")
-    ticker_map = load_ticker_map()
-    print(f"  {len(ticker_map)} tickers loaded")
+    by_ticker, primary = load_tickers()
 
-    US_XBRL_STORE.mkdir(parents=True, exist_ok=True)
-
+    wanted: list[str] = []
     if args.ticker:
-        # Single company mode
-        matches = {cik: info for cik, info in ticker_map.items()
-                    if info["ticker"] == args.ticker.upper()}
-        if not matches:
-            print(f"Ticker {args.ticker} not found")
-            sys.exit(1)
-        targets = matches
-    elif args.sp500:
-        # S&P 500 only
-        sp500_file = Path(__file__).parent / "sp500.txt"
-        if not sp500_file.exists():
-            print("sp500.txt not found. Run sp500_tickers.py first.")
-            sys.exit(1)
-        with open(sp500_file, "r") as f:
-            sp500_tickers = {line.strip().upper() for line in f if line.strip()}
-        targets = {cik: info for cik, info in ticker_map.items()
-                    if info["ticker"] in sp500_tickers}
-        print(f"  S&P 500 filter: {len(targets)} matches")
+        wanted = [args.ticker.upper()]
+    elif args.tickers:
+        wanted = [t.strip().upper() for t in args.tickers.split(",") if t.strip()]
+    elif args.tickers_file or args.sp500:
+        f = Path(args.tickers_file) if args.tickers_file else Path(__file__).parent / "sp500.txt"
+        wanted = [l.strip().upper() for l in f.read_text().splitlines() if l.strip()]
     else:
-        targets = ticker_map
+        wanted = sorted(primary.values())
 
-    if args.limit and args.limit > 0:
-        targets = dict(list(targets.items())[:args.limit])
-
-    total = len(targets)
-    print(f"Converting {total} companies...")
-
-    success = 0
-    empty = 0
-    errors = 0
-
-    for i, (cik, info) in enumerate(targets.items()):
-        ticker = info["ticker"]
-        title = info["title"]
-
+    out_root = Path(args.out)
+    out_root.mkdir(parents=True, exist_ok=True)
+    report = {}
+    ok = empty = missing = 0
+    for i, t in enumerate(wanted, 1):
+        hit = by_ticker.get(t)
+        if not hit:
+            missing += 1
+            report[t] = {"error": "company_tickers.json に無い"}
+            continue
+        cik, title = hit
         try:
-            years_data = convert_company(cik, ticker, title)
-            if years_data:
-                save_company(ticker, title, years_data)
-                success += 1
-            else:
-                empty += 1
-        except Exception as e:
-            errors += 1
-            if errors <= 10:
-                print(f"  ERROR {ticker}: {e}")
-
-        if (i + 1) % 500 == 0 or (i + 1) == total:
-            print(f"  {i + 1}/{total} done (success={success}, empty={empty}, errors={errors})")
-
-    print(f"\nDone: {success} converted, {empty} empty, {errors} errors")
+            periods, warns = convert_company(cik)
+        except Exception as e:  # 1社の失敗で全体を止めない (結果に残す)
+            report[t] = {"error": repr(e)}
+            continue
+        if not periods:
+            empty += 1
+            report[t] = {"cik": cik, "periods": 0, "warnings": warns}
+            continue
+        # フォルダ名の ticker は指定どおり (サイトの銘柄コード。WFC・GOOG・BRK-A 等)
+        n = save_company(out_root, t, title, periods)
+        ok += 1
+        fys = sorted(fy for fy, fp in periods if fp == "FY")
+        qs = sorted(f"{fy}{fp}" for fy, fp in periods if fp != "FY")
+        report[t] = {"cik": cik, "files": n, "annual": [fys[0], fys[-1]] if fys else None,
+                     "latest_quarter": qs[-1] if qs else None, "warnings": warns}
+        if i % 100 == 0:
+            print(f"  {i}/{len(wanted)} ok={ok} empty={empty} missing={missing}")
+    print(f"done: {len(wanted)} 社 → ok={ok} empty={empty} missing={missing} (出力 {out_root})")
+    if args.report:
+        Path(args.report).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":
