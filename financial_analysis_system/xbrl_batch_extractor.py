@@ -1856,7 +1856,11 @@ def find_xbrl_zips(company_code: str, years: List[str], base_path: Path) -> List
                     same = [z for z in zips if _fy_end_year(deis[z].get('fy_end')) in (None, int(year))]
                     if same and len(same) < len(zips):
                         logger.info(f"  {company_code} {year}: 事業年度末が別の年の有報 {len(zips) - len(same)} 本を候補から外す")
-                    pool = same or zips
+                    if not same:
+                        logger.warning(f"  🛑 {company_code} {year}: 有報フォルダの {len(zips)} 本はどれも事業年度末が別の年 "
+                                       f"→ {year} 年度としては使わない")
+                        break
+                    pool = same
                     short = [z for z in pool if deis[z].get('days') is not None
                              and deis[z]['days'] < SHORT_FISCAL_PERIOD_DAYS]
                     full = [z for z in pool if (deis[z].get('days') or 0) >= SHORT_FISCAL_PERIOD_DAYS]
@@ -1869,6 +1873,15 @@ def find_xbrl_zips(company_code: str, years: List[str], base_path: Path) -> List
                         break
                     results.append((year, pick_latest_zip(pool)))
                     break
+                # (3) 有報フォルダに 1 本しか無くても、それが別の年度の訂正有報のことがある (その年度の有報が
+                #     まだ出ていない 12月決算の 2026 フォルダなど)。そのまま {year}.json にすると別の年度の数字が
+                #     その年度として出る (2026-12 に 487 件を修復)。事業年度末の年が違う 1 本は年次に使わない
+                if doc_type == '有報' and len(zips) == 1:
+                    _end_year = _fy_end_year(_zip_dei(zips[0]).get('fy_end'))
+                    if _end_year is not None and _end_year != int(year):
+                        logger.warning(f"  🛑 {company_code} {year}: 有報フォルダの 1 本は事業年度末が {_end_year} 年 "
+                                       f"({zips[0].name}) → {year} 年度としては使わない")
+                        break
                 results.append((year, pick_latest_zip(zips)))
                 break  # 有報があれば四半期は不要
 
