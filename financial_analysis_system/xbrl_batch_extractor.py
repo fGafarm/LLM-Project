@@ -605,6 +605,9 @@ FALLBACK_TAGS = {
     'investing_cf': [
         ('jpcrp_cor:CashFlowsFromUsedInInvestingActivitiesIFRSSummaryOfBusinessResults', 1),  # IFRS
         ('jpcrp_cor:CashFlowsFromUsedInInvestingActivitiesUSGAAPSummaryOfBusinessResults', 1),  # US-GAAP
+        # 日本基準の本体タグは ...InvestmentActivities (Investing ではない)。2026-12-19 まで Investing だけを
+        # 探していて、日本基準の会社は投資CF が全年度で取れていなかった
+        ('jppfs_cor:NetCashProvidedByUsedInInvestmentActivities', 2),
         ('jppfs_cor:NetCashProvidedByUsedInInvestingActivities', 2),
         ('ifrs-full:CashFlowsFromUsedInInvestingActivities', 3),
     ],
@@ -1451,6 +1454,14 @@ def _extract_with_lxml(xbrl_content: bytes, _allow_nonconsolidated: bool = False
     # 経常利益: IFRS/US-GAAP連結提出者への日本基準参考表・単体値の混入を遮断 (帝人3401型, 2026-07-13)
     if 'ordinary_income' in extracted and ordinary_income_is_foreign_gaap_artifact(raw_tags):
         del extracted['ordinary_income']
+
+    # B/S 内訳・CF 明細など 134 項目を生タグから足す (足すだけ・前期の文脈は使わない)。
+    # 2026-12-19 まで手動の後付けスクリプト任せで、新しく抽出した期には入っていなかった
+    _here = str(Path(__file__).resolve().parent)
+    if _here not in sys.path:
+        sys.path.insert(0, _here)
+    from raw_tag_fields import add_fields as _add_raw_tag_fields
+    _add_raw_tag_fields(extracted, raw_tags)
 
     # 派生指標を計算
     _calculate_derived_metrics(extracted, raw_tags)
