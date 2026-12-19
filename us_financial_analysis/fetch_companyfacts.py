@@ -17,15 +17,35 @@ import argparse
 import gzip
 import json
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 
 GENERIC_UA = "StockFlow Research (contact via kinmyakucode.com)"
+
+
+class RateLimiter:
+    """全スレッドの合計で interval 秒に1回まで。並列で取っても SEC の上限 (10 req/s) を超えない"""
+
+    def __init__(self, interval: float):
+        self.interval, self.lock, self.next = interval, threading.Lock(), 0.0
+
+    def wait(self) -> None:
+        with self.lock:
+            now = time.monotonic()
+            t = max(now, self.next)
+            self.next = t + self.interval
+        if t > now:
+            time.sleep(t - now)
+
+
+LIMITER = RateLimiter(config.SEC_RATE_LIMIT)
 
 
 def load_cik_map() -> dict[str, int]:
@@ -43,6 +63,7 @@ def load_cik_map() -> dict[str, int]:
 def fetch(url: str, ua: str, tries: int = 4) -> bytes:
     last = None
     for i in range(tries):
+        LIMITER.wait()
         req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept-Encoding": "gzip"})
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
@@ -75,38 +96,55 @@ def latest_filed(facts: dict) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--tickers-file", default=str(Path(__file__).resolve().parent / "sp500.txt"))
+    ap.add_argument("--tickers-file", help="1行1銘柄 (--tickers も --ciks も無ければ sp500.txt)")
     ap.add_argument("--tickers", help="カンマ区切り (指定時は tickers-file を使わない)")
+    ap.add_argument("--ciks", help="カンマ区切りの CIK も取る (持株会社化した会社の前身など、今の銘柄一覧に無い CIK)")
     ap.add_argument("--no-contact", action="store_true", help="連絡先なしの User-Agent を使う")
     ap.add_argument("--summary", help="結果一覧の JSON の書き出し先")
+    ap.add_argument("--workers", type=int, default=4, help="同時に取る数 (速さの上限は SEC_RATE_LIMIT のまま)")
     args = ap.parse_args()
 
     tickers = ([t.strip().upper() for t in args.tickers.split(",") if t.strip()] if args.tickers
-               else [l.strip().upper() for l in Path(args.tickers_file).read_text().splitlines() if l.strip()])
+               else [l.strip().upper() for l in Path(args.tickers_file).read_text().splitlines() if l.strip()]
+               if args.tickers_file else [])
+    if not tickers and not args.ciks:
+        tickers = [l.strip().upper() for l in (Path(__file__).resolve().parent / "sp500.txt").read_text().splitlines() if l.strip()]
     ua = GENERIC_UA if args.no_contact else config.SEC_USER_AGENT
     cik_map = load_cik_map()
     config.COMPANYFACTS_DIR.mkdir(parents=True, exist_ok=True)
 
     ok, failed, no_cik = [], [], []
-    for i, t in enumerate(tickers, 1):
+    jobs = []
+    for t in tickers:
         cik = cik_map.get(t)
-        if not cik:
+        if cik:
+            jobs.append((t, cik))
+        else:
             no_cik.append(t)
-            continue
+    for c in (args.ciks or "").split(","):
+        if c.strip():
+            jobs.append((f"CIK{int(c)}", int(c)))
+
+    def one(job):
+        t, cik = job
         url = f"{config.SEC_BASE_URL}/api/xbrl/companyfacts/CIK{cik:010d}.json"
         try:
             body = fetch(url, ua)
             facts = json.loads(body)
             out = config.COMPANYFACTS_DIR / f"CIK{cik:010d}.json"
-            tmp = out.with_suffix(".json.tmp")
+            tmp = out.with_suffix(f".json.{threading.get_ident()}.tmp")
             tmp.write_bytes(body)
             tmp.replace(out)
-            ok.append({"ticker": t, "cik": cik, "latest_filed": latest_filed(facts), "bytes": len(body)})
+            return True, {"ticker": t, "cik": cik, "latest_filed": latest_filed(facts), "bytes": len(body)}
         except Exception as e:  # noqa: BLE001
-            failed.append({"ticker": t, "cik": cik, "error": f"{type(e).__name__}: {e}"})
-        if i % 50 == 0:
-            print(f"  {i}/{len(tickers)} ok={len(ok)} failed={len(failed)} no_cik={len(no_cik)}", flush=True)
-        time.sleep(config.SEC_RATE_LIMIT)
+            return False, {"ticker": t, "cik": cik, "error": f"{type(e).__name__}: {e}"}
+
+    # 間隔は fetch() の中の LIMITER が全スレッド合計で守る
+    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
+        for i, (good, rec) in enumerate(ex.map(one, jobs), 1):
+            (ok if good else failed).append(rec)
+            if i % 100 == 0:
+                print(f"  {i}/{len(jobs)} ok={len(ok)} failed={len(failed)} no_cik={len(no_cik)}", flush=True)
 
     print(f"done: ok={len(ok)} failed={len(failed)} no_cik={len(no_cik)}")
     if failed:

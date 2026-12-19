@@ -26,6 +26,7 @@ Usage:
 
 import argparse
 import json
+import math
 import re
 import sys
 from datetime import datetime, timedelta
@@ -299,7 +300,43 @@ def extract_period(usgaap: dict, ifrs: dict, kind: str, period: dict) -> dict:
         total = first_value(True, ["Revenues"]) or first_value(False, ["Revenues"])
         if total and total > out["revenue"] and (non_contract or total >= 2 * out["revenue"]):
             out["revenue"] = total
+        _check_revenue(out, lambda tag: first_value(True, [tag]) or first_value(False, [tag]))
     return out
+
+
+def _check_revenue(out: dict, value_of) -> None:
+    """売上の検算 (2026-12-17。全上場企業に広げたら、会社側の付け間違いが小型株で見つかった)。直した時は out に記録を残す。
+
+    ① 桁の付け間違い: 売上の項目どうしがちょうど 1,000倍・100万倍ずれている時は、売上原価 (無ければ総資産) と
+       桁が近い方を採る。Tigo Energy は契約収益を 54,014,000,000、Revenues を 54,014,000 で出している (正しいのは後者)
+    ② 内訳に総収益の印: Revenues を採ったが SalesRevenueNet がその2倍以上ある (Andersons 2015 は Revenues 5.4M・
+       SalesRevenueNet 4,198M)。営業上の受取利息・配当を採ったが総投資収益がそれより大きい (BDC の Blue Owl Technology Finance)
+    """
+    v = out["revenue"]
+    if not v or v <= 0:
+        return
+    cands = {t: value_of(t) for t in ("RevenueFromContractWithCustomerExcludingAssessedTax",
+                                      "RevenueFromContractWithCustomerIncludingAssessedTax", "Revenues",
+                                      "SalesRevenueNet", "GrossInvestmentIncomeOperating",
+                                      "InterestAndDividendIncomeOperating")}
+    cands = {t: x for t, x in cands.items() if x and x > 0}
+    ref = out.get("cost_of_sales") or out.get("total_assets")
+    for t, w in cands.items():
+        for k in (1e3, 1e6):
+            for a, b in ((v, w), (w, v)):   # a が b の k 倍
+                if abs(a / b / k - 1) < 0.002 and ref and ref > 0:
+                    better = min((a, b), key=lambda x: abs(math.log10(x) - math.log10(abs(ref))))
+                    if better != v:
+                        out["_revenue_check"] = f"桁の付け間違いを修正: {v:.0f} → {better:.0f} ({t} と {k:.0f}倍ずれ)"
+                        out["revenue"] = v = better
+    srn = cands.get("SalesRevenueNet")
+    if srn and v == cands.get("Revenues") and srn >= 2 * v:
+        out["_revenue_check"] = f"Revenues {v:.0f} は内訳。SalesRevenueNet {srn:.0f} を採用"
+        out["revenue"] = v = srn
+    gross = cands.get("GrossInvestmentIncomeOperating")
+    if gross and v == cands.get("InterestAndDividendIncomeOperating") and gross > v:
+        out["_revenue_check"] = f"受取利息・配当 {v:.0f} は内訳。総投資収益 {gross:.0f} を採用"
+        out["revenue"] = gross
 
 
 # 通年の値が無い期間項目を「第3四半期までの累計 + 第4四半期 (10-K の3か月)」で補う対象 (金額の損益・CF だけ。
@@ -363,16 +400,37 @@ def merge_filing_facts(cik: int, usgaap: dict, ifrs: dict) -> int:
     return len(added)
 
 
-def convert_company(cik: int) -> tuple[dict, list[str]]:
-    """→ ({(fy, "FY"|"Q1"..): {"period_end", "filed", "data"}}, 警告)"""
+def _merge_facts(usgaap: dict, ifrs: dict, src: dict) -> None:
+    """別の CIK の companyfacts (前身の会社) の値を足す。同じ書類・同じ期間・同じ値は重ねない"""
+    for tax, dst in (("us-gaap", usgaap), ("ifrs-full", ifrs)):
+        for tag, obj in (src.get(tax) or {}).items():
+            units = dst.setdefault(tag, {}).setdefault("units", {})
+            for unit, arr in (obj.get("units") or {}).items():
+                cur = units.setdefault(unit, [])
+                seen = {(x.get("accn"), x.get("start"), x.get("end"), x.get("val")) for x in cur}
+                cur.extend(x for x in arr if (x.get("accn"), x.get("start"), x.get("end"), x.get("val")) not in seen)
+
+
+def convert_company(cik: int, predecessors: tuple[int, ...] = ()) -> tuple[dict, list[str]]:
+    """→ ({(fy, "FY"|"Q1"..): {"period_end", "filed", "data"}}, 警告)
+    predecessors: 持株会社化などで登録番号 (CIK) が変わった会社の前の CIK (us_universe.py が社名の一致で決める)。
+    ExxonMobil は 2026 年に新しい持株会社 (CIK 2115436) へ移り、過去の決算は旧 CIK 34088 にある"""
     path = COMPANYFACTS_DIR / f"CIK{cik:010d}.json"
-    if not path.exists():
+    usgaap, ifrs, warns_pre = {}, {}, []
+    if path.exists():
+        facts = json.loads(path.read_text(encoding="utf-8")).get("facts", {})
+        usgaap, ifrs = facts.get("us-gaap", {}), facts.get("ifrs-full", {})
+    for pc in predecessors:
+        pp = COMPANYFACTS_DIR / f"CIK{pc:010d}.json"
+        if pp.exists():
+            _merge_facts(usgaap, ifrs, json.loads(pp.read_text(encoding="utf-8")).get("facts", {}))
+            merge_filing_facts(pc, usgaap, ifrs)
+            warns_pre.append(f"前身の CIK {pc} の値を合流")
+    if not usgaap and not ifrs:
         return {}, ["companyfacts なし"]
-    data = json.loads(path.read_text(encoding="utf-8"))
-    facts = data.get("facts", {})
-    usgaap, ifrs = facts.get("us-gaap", {}), facts.get("ifrs-full", {})
     n_extra = merge_filing_facts(cik, usgaap, ifrs)
     periods, warns = find_periods(usgaap, ifrs)
+    warns = warns_pre + warns
     if n_extra:
         warns.append(f"companyfacts に無い書類 {n_extra} 件の値を書類の XBRL から合流 (filing_facts)")
     out = {}
@@ -418,6 +476,11 @@ def main():
     args = ap.parse_args()
 
     by_ticker, primary = load_tickers()
+    # us_universe.py の結果 (掲載企業の CIK と前身の CIK)。無ければ company_tickers.json だけで引く
+    universe = {}
+    uni_path = EDGAR_DATA_DIR / "us_universe.json"
+    if uni_path.exists():
+        universe = {r["ticker"]: r for r in json.loads(uni_path.read_text(encoding="utf-8")).get("included", [])}
 
     wanted: list[str] = []
     if args.ticker:
@@ -441,8 +504,10 @@ def main():
             report[t] = {"error": "company_tickers.json に無い"}
             continue
         cik, title = hit
+        if t in universe:
+            cik = universe[t].get("cik", cik)
         try:
-            periods, warns = convert_company(cik)
+            periods, warns = convert_company(cik, tuple(universe.get(t, {}).get("predecessorCiks", [])))
         except Exception as e:  # 1社の失敗で全体を止めない (結果に残す)
             report[t] = {"error": repr(e)}
             continue

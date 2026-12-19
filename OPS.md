@@ -25,6 +25,7 @@
 | コード | LLM-Project の origin/main |
 | 入力 | R2 `snapshots/pipeline-inputs/latest.tar.gz` (raw_tags を除いた store 一式) |
 | 出力 | kinmyakucode へ public/data を bot commit + push → Cloudflare Pages が自動デプロイ / R2 の snapshot を更新 (成功時のみ・巻き戻りガード付き) |
+| サイトのデータ | 2026-12-19 から `/data/*` はデプロイに含めず、R2 の写し (`site-data/`) を Pages の Functions が配る (Pages の 20,000 ファイル上限対策)。git の public/data が正本。kinmyakucode の `sync-site-data` ワークフローが push のたびに写しを揃える (kinmyakucode 側にも R2 の Secrets 4種が要る) |
 | 監査 | 品質ゲート3種 (落ちたら push しない) → push 後に yuho_audit (取込漏れがあれば run を赤に) |
 | 確認 | `health_check.py` の ACTIONS・SITE、または `gh run list -R fGafarm/LLM-Project -L 5` |
 
@@ -47,6 +48,7 @@ cd ~/dev/kinmyaku
 | ACTIONS Secrets 未登録 | DAILY_UPDATE_CLOUD_SETUP.md 手順3 (`gh secret set`。値はチャットに貼らない) |
 | ACTIONS cron が動いていない | `gh workflow view daily-update.yml -R fGafarm/LLM-Project` で有効か確認 → `gh workflow enable` |
 | SITE が古い | ACTIONS が成功していれば提出が無かっただけ (連休)。失敗していれば ACTIONS の対処 |
+| SITE 本番の /data が origin/main と違う | R2 の写しが古い (git は新しいのにサイトに出ていない)。StockFlow/ で `gh run list -w sync-site-data.yml -L 5` → 失敗なら `gh run view <id> --log-failed`、動いていなければ `gh workflow run sync-site-data.yml` (違うものだけ送り、最後に全件照合する) |
 | GIT root ahead>0 | 手元の修正が毎朝の更新に入っていない → §4 の push 手順 |
 | GIT StockFlow behind>0 | bot の毎朝の更新。作業前に `git -C StockFlow pull --rebase` |
 | GIT public/data に手元の変更 | 手元で daily_update を回した結果なら中身を確認して push、不要なら `git -C StockFlow checkout -- frontend/public/data` |

@@ -39,12 +39,14 @@ POSTMORTEM_2026-07-05 §4 P0-2 (日次ヘルスレポート) の実装。
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -57,6 +59,8 @@ LOG_DIR = PROJECT_ROOT / "logs"
 PYTHON = os.environ.get("PYTHON_EXE") or sys.executable
 
 WORKFLOW = "daily-update.yml"
+# 本番サイト (/data の中身を origin/main と比べる)
+SITE_URL = (os.environ.get("SITE_URL") or "https://kinmyakucode.com").rstrip("/")
 # daily-update.yml の Secrets (DAILY_UPDATE_CLOUD_SETUP.md 手順3)。名前だけを見る (値は gh でも読めない)
 REQUIRED_SECRETS = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET",
                     "KINMYAKU_PUSH_TOKEN", "EDINET_API_KEY", "FUDOUSAN_API_KEY")
@@ -248,6 +252,38 @@ def check_site(rep: Report, offline: bool) -> None:
     if offline:
         msg += " (--fast: 前回 fetch 時点)"
     rep.add("SITE", status, msg)
+    if not offline:
+        check_site_copy(rep, age_h)
+
+
+def check_site_copy(rep: Report, data_age_h: float) -> None:
+    """本番が配っている /data が origin/main と同じかを見る。
+
+    2026-12 から /data/* はデプロイに含めず、R2 の写し (site-data/) を Functions が配っている。
+    写しは kinmyakucode の sync-site-data ワークフローが push のたびに揃えるので、
+    それが動かないと「git は新しいのにサイトのデータは古い」まま静かに止まる。
+    """
+    rc, blob = run(["git", "-C", str(STOCKFLOW_ROOT), "rev-parse", "origin/main:frontend/public/data/index.json"])
+    if rc != 0:
+        rep.add("SITE", WARN, f"origin/main の index.json を読めない: {blob.strip()[:120]}")
+        return
+    try:
+        want = subprocess.run(["git", "-C", str(STOCKFLOW_ROOT), "cat-file", "blob", blob.strip()],
+                              capture_output=True, timeout=60, check=True).stdout
+        req = urllib.request.Request(f"{SITE_URL}/data/index.json", headers={"User-Agent": "kinmyaku-health-check"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            got = r.read()
+    except Exception as e:  # 通信・git のどちらが落ちても朝の診断は続ける
+        rep.add("SITE", WARN, f"本番の /data/index.json を確かめられない: {type(e).__name__} {str(e)[:100]}")
+        return
+    if hashlib.md5(got).hexdigest() == hashlib.md5(want).hexdigest():
+        rep.add("SITE", OK, "本番が配っている /data は origin/main と同じ (R2 の写しが最新)")
+        return
+    hint = "kinmyakucode の sync-site-data ワークフローを確認 (`gh run list -w sync-site-data.yml` を StockFlow/ で)"
+    if data_age_h < 1:
+        rep.add("SITE", WARN, f"本番の /data が origin/main とまだ違う (push から {data_age_h * 60:.0f} 分。反映待ちの可能性) — {hint}")
+    else:
+        rep.add("SITE", CRIT, f"本番の /data が origin/main と違う = R2 の写しが古く、サイトに新しいデータが出ていない — {hint}")
 
 
 # ===========================================================================

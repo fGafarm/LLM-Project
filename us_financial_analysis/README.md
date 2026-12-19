@@ -1,6 +1,6 @@
 # us_financial_analysis/ — 米国企業 (SEC) の取得・変換
 
-米国企業 (S&P500 から選んだ 447社をサイトに掲載) の財務を SEC から取り込みます。**すべて手動実行**で、日次の自動更新には入っていません。
+米国企業の財務を SEC から取り込みます。**2026-12-17 から掲載対象は米国の上場企業すべて** (`us_universe.py` が決める。それまでは S&P 500 + BDC 等の 513社)。**すべて手動実行**で、日次の自動更新には入っていません。
 全体の流れは [../ARCHITECTURE.md](../ARCHITECTURE.md)。
 
 | ファイル | 役割 | 状態・注意 |
@@ -81,5 +81,57 @@ cd us_financial_analysis
 |---|---|
 | `fetch_missing_filings.py` | companyfacts に無い 10-K・10-Q を見つけ、書類の XBRL インスタンスを `edgar_data/filings/` に保存 (本人が実行) |
 | `filing_facts.py` | 保存した XBRL → companyfacts と同じ形の値 `edgar_data/filing_facts/CIK*.json` |
+
+## 米国の上場企業すべてを取る手順 (2026-12-17〜)
+
+```bash
+cd us_financial_analysis
+# 0. SEC の銘柄一覧を新しくする (www.sec.gov なので連絡先つきの名乗りが要る: backend/.env の SEC_CONTACT_EMAIL)
+#    company_tickers.json と company_tickers_exchange.json を edgar_data/ に置く (古いものは edgar_data/_lists_日付/ へ)
+../.venv/bin/python fetch_submissions.py --summary ../logs/us_all_YYYYMMDD/submissions_summary.json      # 上場 約6,000社の登録情報 (data.sec.gov・連絡先なし)
+../.venv/bin/python us_universe.py                                                                      # 載せる会社を決める → us_universe.txt と edgar_data/us_universe.json
+../.venv/bin/python fetch_companyfacts.py --no-contact --tickers-file us_universe.txt --summary ../logs/us_all_YYYYMMDD/fetch_summary.json
+../.venv/bin/python companyfacts_to_xbrl_store.py --tickers-file us_universe.txt --out us_xbrl_store_new --report ../logs/us_all_YYYYMMDD/convert_report.json
+#    → 確認後に us_xbrl_store を edgar_data/_replaced_us_xbrl_store_日付/ へ退避して入れ替える (*_llm_patch.json は引き継ぐ)
+../.venv/bin/python fetch_latest_10k.py --summary ../logs/us_all_YYYYMMDD/latest_10k_summary.json    # 最新の 10-K 本文と子会社の別紙 (www.sec.gov・連絡先つき)
+../.venv/bin/python us_company_text.py                                                                  # 従業員数・子会社・浮動株時価・発行済株式数 → edgar_data/us_company_text.json (ネットに出ない)
+../.venv/bin/python verify_report_text.py                                                               # 旧 LLM 分析の事業内容・リスクの数字を 10-K 本文と決算値で確かめる → edgar_data/us_report_text_check.json
+cd ../StockFlow
+PROJECT_ROOT=.. ../.venv/bin/python scripts/generate_us_tw_companies.py --market US --tickers-file ../us_financial_analysis/us_universe.txt
+(cd frontend && ../../.venv/bin/python scripts/generate_metrics_summary.py)
+PROJECT_ROOT=.. ../.venv/bin/python scripts/generate_us_sector_medians.py   # 業種の控えは us_universe.py が埋めるので SEC に問い合わせない
+#    → 新しい会社があれば generate_us_tw_companies.py と generate_metrics_summary.py をもう一度 (業種が入る)
+```
+
+| ファイル | 役割 |
+|---|---|
+| `fetch_submissions.py` | 上場企業の submissions (社名・旧社名・上場市場・業種 SIC・本社・決算日・提出者区分・提出書類の一覧) → `edgar_data/submissions/` |
+| `us_universe.py` | 載せる会社 = NYSE・Nasdaq・Cboe・テキサス証取に上場し、2025年以降に 10-K・10-Q を出している会社。外国企業 (年次書類が 20-F・40-F)・SPAC (SIC 6770 か、社名が「… Acquisition Corp」等。買収したい業種の SIC で登録する SPAC がある)・商品や暗号資産の信託 (SIC 6221) は除き、理由を us_universe.json に残す。掲載中の会社は銘柄コードを変えない |
+| `us_company_text.py` | 10-K 本文から従業員数 (主語が会社自身で日付か Human Capital の節にある文だけ・原文つき)、別紙 21 から子会社 (社名・設立地)、companyfacts の表紙から浮動株時価・発行済株式数。読めない会社は出さない |
+| `fetch_latest_10k.py` | us_universe.json の最新 10-K 本文 → `edgar_data/10-K/{ticker}_{社名}/{年}_10K.txt`、子会社一覧の別紙 21 → `{年}_EX21.txt` |
+| `verify_report_text.py` | 旧 LLM 分析 (`output/{ticker}_FY{年}.json`) の事業内容・リスクに出てくる金額と割合を確かめる。その年度の 10-K 本文に無い数字・別の年度の決算値と一致する金額を「確かめられない数字」として書き出す (2026-12-18: 481個中176個) |
+| `ja_translation/` | 旧 LLM 分析の文を日本語にする道具。`extract.py` (訳す項目を `output/_ja_work/in/` へ)・`GUIDE.md` (翻訳ルール)・`check.py` (数字・件数・英文の残りの機械検査)・`normalize.py` ("200 million" → 2億)・`apply.py` (検査を通った訳だけ `output/ja/` へ) |
+
+- 取得系は全部 `fetch_companyfacts.LIMITER` で全スレッド合計 毎秒約8件まで (SEC の上限は 10)。`--workers` で並列数
+- サイト側: `StockFlow/scripts/generate_us_tw_companies.py --market US --tickers-file ../us_financial_analysis/us_universe.txt`。
+  us_universe.json の登録情報を企業ページの「会社の基本情報」に出す (業種の日本語名は `StockFlow/scripts/us_sic_ja.json`)
+- `--us-analysis overview` (既定): 2026-03 の旧 LLM 分析は数字が別の年度 (503社中486社) なので、数字の欄 (要点・増減要因・見通し・全文) を出さない。
+  事業内容・リスクは1文ずつ検査し、次の文を落とす: XBRL を出典にした文 / 「記載が無い」「N/A」と言うだけの文 / 利益率・ROE・前年比などの指標に数字が付いた文 /
+  出典 (10-K) の無い金額や業績の話 / `verify_report_text.py` が確かめられなかった数字を含む文。残りが短すぎる会社は事業内容を出さない。
+  `--us-analysis full` は旧分析をそのまま出す (年度のずれた数字が混ざるので本番には使わない)
+- 日本語訳: サイトは `output/ja/{ticker}_FY{年}.json` があればそちらを読む。訳す手順は
+  `python ja_translation/extract.py` → `GUIDE.md` に沿って `output/_ja_work/out/` に訳を書く → `python ja_translation/normalize.py` → `python ja_translation/apply.py`。
+  訳文は数字の表記を変えない決まり (check.py が全件検査) なので、英語の原文で確かめた数字の結果がそのまま使える。
+  2026-12-18 時点: 501社が日本語 (228社は全項目、272社は事業内容とリスクのみ)。ティッカーが変わった会社 (EQR→VMRK 等) の旧分析は引き継がない
+- 持株会社化で CIK が変わった会社 (XOM 等) は us_universe.json の predecessorCiks の companyfacts を合流する (社名が同じ時だけ)
+- 全社を載せるとサイトのファイル数が Cloudflare Pages の上限 (2万) を超えるので、/data は R2 から配っている (2026-12-19〜。OPS.md §1)
+- **2026-12-19 に 3,929社を公開**。出す時に決めたこと (どれも StockFlow 側のスクリプト):
+  - 指標ランキング・スクリーニングの集計 (`metrics_summary.json`) に入れる米国企業は S&P500 + 主要 BDC だけ (`{ticker}.json` の `inRankings` の印)。
+    小型株を混ぜると ROE 64万% のような極端な比率で上位が埋まる。米国の業種中央値は `{ticker}.json` から全社で作る
+  - 比率の検算: 純資産がゼロ以下の ROE・D/E、売上がマイナスの年の利益率、貸借が矛盾する年 (純資産 > 総資産) の比率は出さない
+  - 毎朝の `generate_all_companies.py` は米国・台湾の `index.json` の行を作り直さず前のものを残す (紹介文と us/tw の印を保つ)。
+    それでも毎朝の作り直しと同じ結果になるよう、米国の生成は一覧を ticker 順に書き、ファイルの無い会社を一覧から外す
+  - Windows で作れないファイル名になるティッカー (CON) は載せない (kinmyakucode の .gitignore が `CON.json` を外している)
+  - 生成のたびに全ファイルの `generatedAt` が変わる (中身が同じでも 3,929 ファイルが差分になる)
 
 旧 LLM 補完ツール (`llm_patch_extractor.py`) と Windows 用 bat は `../archive/` に移しました。
