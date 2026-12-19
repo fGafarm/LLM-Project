@@ -33,7 +33,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from config import COMPANYFACTS_DIR, COMPANY_TICKERS_FILE, EDGAR_DATA_DIR, US_XBRL_STORE
-from us_tag_mapping import ALL_TAGS, SUPPLEMENT_FIELDS
+from us_tag_mapping import ALL_TAGS, FALLBACK_TAGS, SUPPLEMENT_FIELDS
 
 FIRST_YEAR = 2009          # SEC の XBRL 義務化 (大企業 2009〜)。これより前は companyfacts にほぼ無い
 UNIT_ORDER = ["USD", "shares", "USD/shares", "pure"]
@@ -295,6 +295,17 @@ def extract_period(usgaap: dict, ifrs: dict, kind: str, period: dict) -> dict:
             v = first_value(False, tags)
         if v is not None:
             out[field] = v
+    # 予備の項目: 上で取れなかった (無い・0) 時だけ。補助の項目しか無い期には足さない (期の一覧を変えないため)。
+    # どれも「払った額・受け取った額」なのでプラスだけ採る (American Airlines 2021 の設備投資は前払金の返還で
+    # マイナス = 現金が戻った期。支払いとして出すと向きが逆になる)
+    if any(k not in SUPPLEMENT_FIELDS for k in out):
+        for field, tags in FALLBACK_TAGS.items():
+            if out.get(field):
+                continue
+            v = next((v for own_only in (True, False) for t in tags if (v := first_value(own_only, [t])) and v > 0), None)
+            # 歯止め: 総資産を超える設備投資は会社側の桁の付け間違い (Corning 2011 Q1 の 1,000億ドルなど)
+            if v and not (field == "capex" and (out.get("total_assets") or 0) > 0 and v > out["total_assets"]):
+                out[field] = v
     # 過少計上修正: RevenueFromContractWithCustomer* は ASC606 の契約収益だけで、保険料・賃料・金利等を含まない。
     # 総収益 Revenues の方が大きく、かつ「契約外の収益がある」証拠がある時だけ Revenues を採る:
     #   ① 契約外の収益の項目 (賃料・保険料・営業上の受取利息・RevenueNotFromContract) を報告している
