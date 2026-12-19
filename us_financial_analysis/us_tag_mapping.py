@@ -106,6 +106,17 @@ PL_TAGS = {
     "eps_diluted": [
         "EarningsPerShareDiluted",
     ],
+    # --- 2026-12-19 追加: 株主還元・税の表示用 (companyfacts にあるが拾っていなかった項目) ---
+    "effective_tax_rate": [  # 実効税率 (0.17 のような比率)
+        "EffectiveIncomeTaxRateContinuingOperations",
+    ],
+    "dividends_per_share": [  # 1株配当 (宣言ベース。無ければ支払ベース)
+        "CommonStockDividendsPerShareDeclared",
+        "CommonStockDividendsPerShareCashPaid",
+    ],
+    "weighted_shares_diluted": [  # 希薄化後の期中平均株式数
+        "WeightedAverageNumberOfDilutedSharesOutstanding",
+    ],
 }
 
 # === B/S (Balance Sheet) ===
@@ -257,6 +268,19 @@ BS_TAGS = {
     "shares_outstanding": [
         "CommonStockSharesOutstanding",
     ],
+    # --- 2026-12-19 追加: リース (ASC 842) ---
+    "operating_lease_liability": [  # オペレーティング・リース負債 (流動 + 非流動の合計)
+        "OperatingLeaseLiability",
+    ],
+    "operating_lease_liability_current": [
+        "OperatingLeaseLiabilityCurrent",
+    ],
+    "operating_lease_liability_noncurrent": [
+        "OperatingLeaseLiabilityNoncurrent",
+    ],
+    "operating_lease_rou_asset": [  # 使用権資産
+        "OperatingLeaseRightOfUseAsset",
+    ],
 }
 
 # === C/F (Cash Flow Statement) ===
@@ -302,6 +326,15 @@ CF_TAGS = {
         "InterestReceivedCashFlow",
         "ProceedsFromInterestReceived",
     ],
+    # --- 2026-12-19 追加 ---
+    "share_based_compensation": [  # 株式報酬費用 (現金の出ない費用。営業CF の調整項目)
+        "ShareBasedCompensation",
+        "AllocatedShareBasedCompensationExpense",
+    ],
+    "income_taxes_paid": [  # 法人税の支払額
+        "IncomeTaxesPaidNet",
+        "IncomeTaxesPaid",
+    ],
 }
 
 # === Derived metrics (calculated, not from XBRL directly) ===
@@ -335,3 +368,11 @@ DERIVED_METRICS = {
 
 # Combine all tag mappings
 ALL_TAGS = {**PL_TAGS, **BS_TAGS, **CF_TAGS}
+
+# 補助の項目 (2026-12-19 追加: 株主還元・株式報酬・リース・税の表に使う)。これだけしか値の無い期は store に作らない
+# (売上も資産も無い「希薄化後株式数だけの年度」ができて、年度の一覧が変わるのを防ぐ)
+SUPPLEMENT_FIELDS = frozenset({
+    "effective_tax_rate", "dividends_per_share", "weighted_shares_diluted",
+    "operating_lease_liability", "operating_lease_liability_current", "operating_lease_liability_noncurrent",
+    "operating_lease_rou_asset", "share_based_compensation", "income_taxes_paid",
+})

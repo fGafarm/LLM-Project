@@ -134,4 +134,41 @@ PROJECT_ROOT=.. ../.venv/bin/python scripts/generate_us_sector_medians.py   # �
   - Windows で作れないファイル名になるティッカー (CON) は載せない (kinmyakucode の .gitignore が `CON.json` を外している)
   - 生成のたびに全ファイルの `generatedAt` が変わる (中身が同じでも 3,929 ファイルが差分になる)
 
+## 企業ページの追加項目 (2026-12-19〜): セグメント・事業内容とリスク・株主還元ほか
+
+どれも「**まだ無い分だけ**」動く。次に回すのは、新しい 10-K が出た会社・新しく載った会社が出た時。
+
+```bash
+cd us_financial_analysis
+# (1) 数値の追加項目: us_tag_mapping.py の項目 (株式報酬・1株配当・希薄化後株式数・実効税率・法人税の支払・リース) は
+#     companyfacts_to_xbrl_store.py がふだんの変換で store に入れる (上の「全社を取る手順」のまま)
+../.venv/bin/python us_exec_pay.py                       # 役員報酬 (委任状の Pay versus Performance の表) → edgar_data/us_exec_pay.json
+# (2) セグメント別の売上: 最新の 10-K の XBRL 一式を取り (取得済みの書類は飛ばす)、内訳を読む
+../.venv/bin/python fetch_filing_xbrl.py --workers 8 --summary ../logs/us_enrich_YYYYMMDD/filing_xbrl_summary.json
+../.venv/bin/python filing_segments.py --report ../logs/us_enrich_YYYYMMDD/filing_segments_report.json   # 読んだ書類は飛ばす (--redo で全部)
+# (3) 事業内容・リスク (日本語): 10-K の Item 1 / 1A を抜き出す → Claude のサブエージェントが書く → 機械検査 → 保存
+../.venv/bin/python ja_10k/extract.py --report ../logs/us_enrich_YYYYMMDD/ja10k_extract.json   # まだ無い会社だけ output/_ja10k_work/in/ に出る
+#     output/_ja10k_work/todo.txt の id を 25 社ずつ batches/{名前}.txt (空白区切り) に分け、1 バッチ = 1 エージェントに ja_10k/AGENT.md を渡す
+../.venv/bin/python ja_10k/check.py --all --apply --quiet --report ../logs/us_enrich_YYYYMMDD/ja10k_check.json   # 通ったものだけ output/ja10k/ へ
+cd ../StockFlow && PROJECT_ROOT=.. ../.venv/bin/python scripts/generate_us_tw_companies.py --market US --tickers-file ../us_financial_analysis/us_universe.txt
+```
+
+| ファイル | 役割 |
+|---|---|
+| `fetch_filing_xbrl.py` | 最新の 10-K (10-KT) の XBRL 一式 (インスタンス・ラベル・定義。linkbase が .xsd に入っている会社は .xsd) → `edgar_data/filing_xbrl/CIK…/{accession}/*.xml.gz` + `meta.json`。同じ accession は取り直さない |
+| `filing_segments.py` | 軸つきの売上 (事業セグメント・地域・製品サービス) を読み、**合計が同じ書類の連結の売上と 0.5% 以内で合う内訳だけ** → `edgar_data/filing_segments/{ticker}.json` (期末日ごと。新しい書類が同じ期を上書き)。親子の重複は定義 linkbase で外し、消去・全社は ConsolidationItemsAxis から拾う。営業利益は「セグメント合計 + 全社 = 連結」が合う時だけ付ける |
+| `us_exec_pay.py` | companyfacts の ecd (DEF 14A の報酬と業績の比較表) から CEO・主要役員の報酬と株主リターン。いちばん新しい委任状の表だけを使う |
+| `ja_10k/` | `sections.py` (Item 1 / 1A の切り出し。頭の将来見通しの注意書きは飛ばす)・`extract.py` (作業ファイル。提出後に社名が変わった会社は SEC の社名履歴から提出時の社名を付ける)・`GUIDE.md` (書き方の規則)・`AGENT.md` (エージェントへの指示)・`check.py` (検査と保存) |
+
+- サイト側は `StockFlow/scripts/us_enrich.py` が読む (generate_us_tw_companies.py から呼ばれる)。セグメントは、内訳の合計が**サイトの売上と 1% 以内**で合う年だけ出す
+  (契約収益だけの内訳を総収益の内訳として出さない)。消去が内訳の半分を超えるもの・売上がマイナスの行は内訳に並べない
+- `check.py` が落とすもの: 金額・割合、抜き出しに無い数字、抜き出しに無いアルファベットの語 (固有名詞の作り話)、資料への言及、投資判断の言葉、です・ます、英文の残り、
+  社名が変わった会社で今の社名を主語にした文。抜き出しが事業の説明になっていない会社 (目次だけ・合併手続きだけ) は書かない
+- 追加項目の表 (株主還元・株式報酬・のれん・税) の歯止め: 支払額は正の数にそろえる / 希薄化後の EPS × 株式数が純利益と合う年だけ EPS と株式数を出す /
+  1株配当は 配当 ÷ 株式数 と桁が合う時だけ / 法人税の支払はマイナスと売上超えを出さない (会社側の桁・符号の付け間違いが小型株に多い)
+- `companyfacts_to_xbrl_store.py` の直し (2026-12-19): 翌年の 10-K の比較数字から補う年度で、52/53週決算の期末日が実行のたびに変わっていた → 値の数が多い期末を採る。
+  補助の項目 (`us_tag_mapping.SUPPLEMENT_FIELDS`) だけの期は作らない
+- 2026-12-19 の結果 (3,929社): 追加項目の表 3,922社 / セグメント 2,595社 (事業 1,315・地域 1,394・製品 1,620) / 事業内容 3,860社 / リスク 3,739社 / 役員報酬 1,981社。
+  セグメントが出ない会社: 売上が無い (創薬など) 約410社・単一セグメントで内訳が無い 約480社・内訳はあるが連結と合わない 約430社 (保険の保険料・小売の部門別など、別の項目で開示している会社)
+
 旧 LLM 補完ツール (`llm_patch_extractor.py`) と Windows 用 bat は `../archive/` に移しました。

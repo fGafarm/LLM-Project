@@ -33,7 +33,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from config import COMPANYFACTS_DIR, COMPANY_TICKERS_FILE, EDGAR_DATA_DIR, US_XBRL_STORE
-from us_tag_mapping import ALL_TAGS
+from us_tag_mapping import ALL_TAGS, SUPPLEMENT_FIELDS
 
 FIRST_YEAR = 2009          # SEC の XBRL 義務化 (大企業 2009〜)。これより前は companyfacts にほぼ無い
 UNIT_ORDER = ["USD", "shares", "USD/shares", "pure"]
@@ -154,7 +154,12 @@ def find_periods(usgaap: dict, ifrs: dict) -> tuple[dict, list[str]]:
     for accn, a in acc.items():
         if not a["form"].startswith("10-K"):
             continue
-        for end in set(_doc_ends(a, 10, 14)):
+        # 52/53週決算は同じ年度末が 1〜数日ちがいで2つ出る (El Pollo Loco の 2012-12-26 と 2012-12-31)。
+        # set のままだと実行のたびに採る方が変わった (2026-12-19)。値の数が多い期末 = 本来の期末から見る (同数なら新しい方)
+        cnt: dict[str, int] = {}
+        for end in _doc_ends(a, 10, 14):
+            cnt[end] = cnt.get(end, 0) + 1
+        for end in sorted(cnt, key=lambda e: (cnt[e], e), reverse=True):
             if any(abs((_d(k) - _d(end)).days) <= TOLERANCE_DAYS for k in annual):
                 continue
             if any(any(abs(abs((_d(k) - _d(end)).days) - round(365.25 * n)) <= 10 for n in (1, 2, 3)) for k in known):
@@ -438,7 +443,7 @@ def convert_company(cik: int, predecessors: tuple[int, ...] = ()) -> tuple[dict,
         if fy < FIRST_YEAR:
             continue
         vals = extract_period(usgaap, ifrs, kind, p)
-        if vals:
+        if any(k not in SUPPLEMENT_FIELDS for k in vals):   # 補助の項目だけの期は作らない
             out[(fy, kind)] = {"period_end": p["end"], "filed": p["filed"], "data": vals}
     for (fy, kind), rec in out.items():
         q3 = out.get((fy, "Q3"))
