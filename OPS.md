@@ -160,7 +160,10 @@ cd ~/dev/kinmyaku
 - [ ] CI 内の yuho_audit (daily_update の Step 8b) が「ZIPなし」を毎回出す: pdf_xbrl は snapshot に入らないため、当日以外の ZIP が CI に無い。単独ステップ (--days 2 --strict) は PASS。ノイズで本物の警告が埋もれないよう要整理
 - [ ] 2026年8月〜10月中旬の短信 (主に3月決算の第1四半期) は TDnet から消えて未回収。各社 IR から取るかは要判断
 - [ ] 有報の全量カバレッジで STALE 449件 (訂正有報の年度振り分けの疑い)
-- [ ] 2026年度の134項目 (patch_comprehensive_tags) と `{年}_statements.json` (extract_all_statements) が未生成。日次に入っていない
+- [x] 134項目 (B/S 内訳・CF 明細) の欠落 → 2026-12-19 解消。2026年3月期の年次ほぼ全社・四半期のほぼ全期間で空だった。抽出本体が毎回入れる (`raw_tag_fields.py`)。過去分は書き足し済み (約140万値)。同日、日本基準の投資CF が全年度で取れていなかった件 (タグ名の取り違え) も修正・書き足し (54,917 ファイル)。記録 `logs/statement_links_20261219/`
+- [ ] `{年}_statements.json` (extract_all_statements) は 2026年度が未生成のまま。日次に入っていない
+- [ ] **前年の訂正有報が翌年度のファイルとして保存され、その年度が隣の年度と同じ数字になっている: 約306 社×年** (例: カルビー 2018 = 2017 の数字、前澤工業 2026 = 2025)。source_file が `_unknown_訂正有報_`。一覧 `logs/statement_links_20261219/year_copy_from_correction.csv`。直すには正しい年度の有報を ZIP から抽出し直す (§5)。「三表のつながり」タブは隣の年と金額が3種類以上一致する年の CF を使わない
+- [ ] 134項目を足した期の派生指標 (`*_calc`・信用ストレス系) は計算し直していない (一括で再計算すると既存の interest_coverage_ratio_calc が約45%のファイルで変わるため見送り)
 - [ ] 含み資産の表示が 2024年度で固定 (integrate_hidden_assets.py・daily_update.py が 2024 年版を優先)
 - [ ] 過去年度の「単体のみ」全欠損 約499社 (例: 2130 2025年度)。現コードで対象年度を再抽出すれば回収できる
 - [ ] 建設業などの業界別 revenue タグ欠落 (1950 日本電設工業)。FALLBACK_TAGS に NetSalesOfCompletedConstructionContracts 系の追加を検討
