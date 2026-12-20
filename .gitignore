@@ -67,6 +67,7 @@ nul
 financial_analysis_system/*.log
 financial_analysis_system/output*/
 financial_analysis_system/company_data/
+financial_analysis_system/employee_xbrl/
 financial_analysis_system/rag_db/
 financial_analysis_system/_dup_quarantine_*/
 company_data_progress.json

@@ -40,6 +40,7 @@
 | `build_land_price_db.py` | 地価DB を作る (年1回) | Mac 対応済み。入力ファイル名と年度 (L01-24・L02-23) が固定 |
 | `extract_all_statements.py` | 財務三表の原本構造 → `{年}_statements.json` | Mac 対応済み。日次に入っておらず FY2026 は未生成 |
 | `extract_company_data.py` | 分割 PDF から役員・大株主・従業員・沿革を抽出 → `company_data/` | Mac で動作確認済み (2026-12-06)。入力 `pdf_split/` は 2015〜2025年・3,862社 (2026-01 時点の分割。12月決算の2025年分などは無い)。pdfplumber が必要。Mac の pdfplumber (0.11) では旧出力と比べて大株主の名前の途中の空白が消え、自己株式の行が2行に割れることがある |
+| `extract_employee_xbrl.py` | 有報の原本 ZIP (XBRL) から「従業員の状況」(提出会社の従業員数・平均年齢・勤続年数・平均年間給与) → `employee_xbrl/{期末の年}.json` | 手動 (2026-12-20 作成。毎朝の更新には未組込)。`--years 2015 … 2026` で全部取り直しても約20秒。年収・年齢・勤続の項目があるのは 2019年以降。反映は `StockFlow/scripts/apply_employee_xbrl.py`。**サイトの年収・従業員数はこちらが正** (company_data の従業員欄は PDF 読み取りで、勤続の月の切り捨て・桁の誤り・約860社の欠けがあった) |
 | `extract_rental_real_estate.py` | 賃貸等不動産の注記 → `{年}_rental_real_estate.json` | Mac 対応済み |
 | `geocode_facilities.py` | 設備住所のジオコーディング → `land_price_data/geocode_cache.json` | Mac 対応済み |
 | `patch_comprehensive_tags.py` | raw_tags から B/S 内訳・CF 明細・株主構成など134項目を後付け | Mac 対応済み。再抽出のたびに134項目が消えるので、抽出本体への統合が必要 |
@@ -64,6 +65,7 @@
 | `standard_taxonomy_labels.json` | 標準タクソノミーのラベル | extract_all_statements.py |
 | `interim_contamination_report.json` | 半期混入の検出結果 (ブロックリスト) | StockFlow/scripts/generate_all_companies.py |
 | `company_data/` | 役員・大株主など (git 管理外) | StockFlow/scripts/integrate_company_data.py |
+| `employee_xbrl/` | 従業員の状況 (XBRL 由来・年ごとに 1 ファイル・git 管理外。原本 ZIP からいつでも作り直せる) | StockFlow/scripts/apply_employee_xbrl.py |
 | `_dup_quarantine_*/` | 重複・誤年度で隔離したファイル (git 管理外・元に戻せるよう保管) | なし |
 
 > `xbrl_store/` の直下には、企業フォルダ以外に `learned_tags.json`・`tag_learning_report.json`・
