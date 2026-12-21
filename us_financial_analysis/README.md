@@ -57,6 +57,11 @@ PROJECT_ROOT=.. ../.venv/bin/python scripts/generate_us_sector_medians.py
 - 書類の期末は、その書類の貸借対照表の日付までに終わる期間から選ぶ (決算日後の配当決議などの期間を期末と取り違えない: TEL・BX)
 - 売上は契約収益 (RevenueFromContractWithCustomer) が基本。契約外の収益 (賃料・保険料・営業上の受取利息) を報告している会社か、
   総収益 Revenues が2倍以上の会社だけ Revenues を採る (Republic Services 等は Revenues に相殺前のグロスを入れているため無条件にはしない)
+- 銀行で総収益 (Revenues・RevenuesNetOfInterestExpense) を出していない会社は、売上を 純金利収入 + 非金利収入 にそろえる
+  (JPM の Revenues と同じ組み立て。2026-12-21)。当てるのは、売上が非金利収入以下 (= 手数料収入だけ) の年と、受取利息の総額
+  (InterestAndDividendIncomeOperating) を売上にしていた年。293社 (Fifth Third は年度によって両者が入れ替わっていた)。
+  非金利収入はマイナスの年も含める (Truist 2024 は有価証券の売却損で -8億ドル。合計がプラスの時だけ)。
+  `_revenue_check` に元の値を残す。セグメントの表は合計が新しい売上と合わなくなった 56社で出なくなった
 - 10-K に通年の値が無く第4四半期だけある項目は「Q3累計 + Q4」で補い、`_q4_derived_fields` に記録 (L3Harris FY2025)
 - 1社に複数の銘柄 (GOOGL/GOOG、WFC と優先株) があるので、company_tickers.json は ticker で引く
 

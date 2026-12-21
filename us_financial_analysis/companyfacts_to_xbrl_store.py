@@ -352,7 +352,22 @@ def _check_revenue(out: dict, value_of) -> None:
     gross = cands.get("GrossInvestmentIncomeOperating")
     if gross and v == cands.get("InterestAndDividendIncomeOperating") and gross > v:
         out["_revenue_check"] = f"受取利息・配当 {v:.0f} は内訳。総投資収益 {gross:.0f} を採用"
-        out["revenue"] = gross
+        out["revenue"] = v = gross
+    # ③ 銀行で総収益 (Revenues・RevenuesNetOfInterestExpense) を出していない会社は、契約収益 (= 手数料収入。
+    # 非金利収入の一部) が売上になっていた (2026-12-21: Provident Financial 0.73億ドル・Huntington 15.6億ドル。
+    # 純利益の方が大きく見える)。純金利収入 + 非金利収入 にそろえる (JPM の Revenues 1,824億ドルと同じ組み立て)。
+    # 売上が非金利収入以下 (= その一部) のときと、受取利息の総額 (InterestAndDividendIncomeOperating) を売上に
+    # していたとき。Fifth Third は年度によって 手数料収入 (2023年 5.8億ドル) と 受取利息の総額 (2025年 99億ドル)
+    # が入れ替わり、前年比が意味をなさなかった
+    # 非金利収入はマイナスの年がある (Truist 2024: 有価証券の売却損 66.5億ドルで -12億ドル。プラスに限ると
+    # その年だけ受取利息の総額が残り、前後の年との比が崩れる)。合計がプラスの時だけ
+    nii, nonii = value_of("InterestIncomeExpenseNet"), value_of("NoninterestIncome")
+    if (nii and nonii and nii > 0 and nii + nonii > 0
+            and (v <= nonii or v == value_of("InterestAndDividendIncomeOperating"))
+            and not value_of("Revenues") and not value_of("RevenuesNetOfInterestExpense")):
+        what = "非金利収入の内訳" if v <= nonii else "受取利息の総額 (支払利息・非金利収入を含まない)"
+        out["_revenue_check"] = f"銀行: 売上 {v:.0f} は{what}。純金利収入 {nii:.0f} + 非金利収入 {nonii:.0f} を採用"
+        out["revenue"] = nii + nonii
 
 
 # 通年の値が無い期間項目を「第3四半期までの累計 + 第4四半期 (10-K の3か月)」で補う対象 (金額の損益・CF だけ。
