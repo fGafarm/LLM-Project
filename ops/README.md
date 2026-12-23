@@ -10,6 +10,7 @@
 | `weekly_audit.sh` | health_check (Actions・本番データ・git) + 品質ゲート + ログ整理。`--local` で手元の store の全量監査も | 手動、または launchd (日曜 09:00) | `weekly_audit.bat` |
 | `ops_auto_diag.sh` | health_check が異常のときだけ `claude -p` (読み取り専用) を起動し、診断を `logs/ops_advice.md` に保存 | launchd (毎日 07:30) に登録した場合のみ。**費用が発生する** | `ops_auto_diag.ps1` |
 | `trigger_daily_update.sh` | 毎朝の更新 (Actions) を Mac の gh で起動する。今日 (日本時間) すでに成功・実行中なら何もしない。`--dry-run` で判定だけ | launchd (06:05・09:30・13:00)。**2026-12-14 登録済み** (12-12〜14 はここに「登録済み」と書きながら実は未登録だった。`launchctl list | grep kinmyaku` で確かめる) | — |
+| `save_tdnet_slides.sh` | TDnet の決算説明資料の PDF を、消える前 (約 1 か月) にこの Mac に保存する。持っている物は取り直さず、Mac を切っていた日の分も 33 日前までならまとめて取る。置き場は `output/biz_explainer/tdnet_slides/` (git・R2 の対象外) | launchd (08:10・20:10)。`com.kinmyaku.tdnet-slides` を登録した場合のみ。費用なし | — |
 | `launchd/*.plist` | 上のスクリプトを定期実行する launchd のテンプレート (`__PROJ__` を置き換えて使う) | 登録は任意 (trigger-daily は登録済み) | タスク スケジューラ |
 
 ## バックアップ (外付け SSD)

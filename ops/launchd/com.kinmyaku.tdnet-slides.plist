@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- TDnet の決算説明資料を毎日この Mac に保存する launchd テンプレート (ops/save_tdnet_slides.sh)。
+     08:10 と 20:10 に起動。持っている PDF は取り直さない。Mac が切れていた日の分は、33 日前までなら次の起動でまとめて取る。
+     __PROJ__ はリポのパスに置き換えてから登録する (手順は ops/README.md)。 -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.kinmyaku.tdnet-slides</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__PROJ__/ops/save_tdnet_slides.sh</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict>
+      <key>Hour</key>
+      <integer>8</integer>
+      <key>Minute</key>
+      <integer>10</integer>
+    </dict>
+    <dict>
+      <key>Hour</key>
+      <integer>20</integer>
+      <key>Minute</key>
+      <integer>10</integer>
+    </dict>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__PROJ__/logs/launchd_tdnet_slides.log</string>
+  <key>StandardErrorPath</key>
+  <string>__PROJ__/logs/launchd_tdnet_slides.log</string>
+</dict>
+</plist>
