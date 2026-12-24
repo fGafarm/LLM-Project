@@ -21,6 +21,9 @@ import check as C  # noqa: E402
 import pack as P  # noqa: E402
 
 FINAL = P.WORK / "final"
+def peer_name(ticker: str, name: str) -> str:
+    f = P.filed_name(ticker)
+    return P.short_name(f) if f and P.short_name(f) != P.short_name(name) else name
 SITE = P.WORK / "site"
 QUOTES = P.WORK / "site_quotes"
 SRC_SHORT = {"事業の内容": "事業の内容", "経営方針、経営環境及び対処すべき課題等": "経営方針", "経営者による財政状態、経営成績及びキャッシュ・フローの状況の分析": "経営者による分析",
@@ -344,7 +347,7 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
     pe = pack.get("peers")
     if pe:
         res["peers"] = {"basis": f"{pe['sector']} {pe['count']}社", "rank": pe["rank"], "count": pe["count"],
-                        "rows": [{"rank": r["rank"], "ticker": r["ticker"], "name": r["name"], "fy": r.get("year"), "revenue": r["revenue"],
+                        "rows": [{"rank": r["rank"], "ticker": r["ticker"], "name": peer_name(r["ticker"], r["name"]), "fy": r.get("year"), "revenue": r["revenue"],
                                   "operatingIncome": r.get("operatingIncome"), **({"self": True} if r["ticker"] == pack["code"] else {})} for r in pe["rows"]],
                         "note": "各社の最新の通期の数字。売上の大きい順。"}
     hp = P.WORK / "history" / f"{pack['code']}.json"
@@ -372,6 +375,26 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
     return clean(res), {"code": pack["code"], "docId": pack["docId"], "quotes": q.items}
 
 
+def spaced_names(site: dict, code: str) -> dict[str, str]:
+    """XBRL の事業の名前は空白が抜けることがある (カネカ「QualityofLifeSolutionsUnit」)。
+    束の本文に空白入りの同じ綴りが 1 通りだけある時は、表示の名前をそちらにする (事業の表と推移の名前だけ)。"""
+    names = [s["name"] for s in site.get("segments", []) if re.fullmatch(r"[A-Za-z]+", s.get("name") or "")]
+    if not names:
+        return {}
+    txt = (P.IN / f"{code}.txt").read_text(encoding="utf-8")
+    out = {}
+    for n in names:
+        found = {m.group(0) for m in re.finditer(r" ?".join(map(re.escape, n)), txt) if " " in m.group(0)}
+        if len(found) == 1:
+            out[n] = found.pop()
+    for s in site.get("segments", []):
+        s["name"] = out.get(s["name"], s["name"])
+    for h in site.get("segmentHistory", []):
+        for i in h.get("items", []):
+            i["name"] = out.get(i["name"], i["name"])
+    return out
+
+
 def main() -> int:
     SITE.mkdir(parents=True, exist_ok=True)
     QUOTES.mkdir(parents=True, exist_ok=True)
@@ -386,6 +409,7 @@ def main() -> int:
         f = json.loads(fp.read_text(encoding="utf-8"))
         pack = json.loads((P.IN / f"{code}.json").read_text(encoding="utf-8"))
         site, quotes = to_site(f, pack)
+        spaced_names(site, code)
         body = json.dumps(site, ensure_ascii=False, separators=(",", ":"))
         (SITE / f"{code}.json").write_text(body, encoding="utf-8")
         (QUOTES / f"{code}.json").write_text(json.dumps(quotes, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

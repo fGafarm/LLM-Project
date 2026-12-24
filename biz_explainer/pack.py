@@ -765,6 +765,29 @@ def short_name(n: str) -> str:
     return re.sub(r"\s+", "", re.sub(r"株式会社|\(株\)|㈱", "", n))
 
 
+STORE = ROOT / "financial_analysis_system" / "xbrl_store"
+_RE_SOURCE_NAME = re.compile(r"^[0-9A-Z]{4}_(.+?)_(\d{8})_(?:有報|訂正有報)_")
+_FILED: dict = {}
+
+
+def filed_name(ticker: str) -> str | None:
+    """いちばん新しい有報の原本の社名 (source_file の「コード_社名_決算日_有報_」)。社名を変えた会社を並びの表で新しい名前にする
+    (サイトの generate_all_companies.py と同じ決まり・2026-12-24。束の並びの表はサイトの古い社名を持っていた: マルハニチロ → Umios など)"""
+    if ticker not in _FILED:
+        best = None
+        for yf in STORE.glob(f"{ticker}_*/[0-9][0-9][0-9][0-9].json"):
+            try:
+                src = unicodedata.normalize("NFC", str(json.loads(yf.read_text(encoding="utf-8")).get("source_file") or ""))
+            except Exception:  # noqa: BLE001
+                continue
+            m = _RE_SOURCE_NAME.match(src)
+            if m and (best is None or (m.group(2), yf.name) > best[0]):
+                best = ((m.group(2), yf.name), m.group(1))
+        _FILED[ticker] = best[1] if best else None
+    return _FILED[ticker]
+
+
+
 def peers(code: str) -> dict | None:
     tab = site_table()
     me = tab.get(code)

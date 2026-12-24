@@ -177,7 +177,9 @@ class Source:
         self.facts = nk(P.facts_text(pack))
         body = "\n".join(t["text"] for t in pack["texts"])
         self.body = nk(body)
-        self.all = self.facts + "\n" + self.body + "\n" + nk(pack["name"])
+        # 並びの表の会社の、いちばん新しい有報の社名 (社名を変えた会社を新しい名前で書けるように。束は古い社名を持つことがある)
+        peer_names = [P.filed_name(r["ticker"]) or "" for r in ((pack.get("peers") or {}).get("rows") or [])]
+        self.all = self.facts + "\n" + self.body + "\n" + nk(pack["name"]) + "\n" + nk(" ".join(peer_names))
         self.flat = flat(self.all)
         self.flat_body = flat(body)
         self.lower = self.all.lower()
