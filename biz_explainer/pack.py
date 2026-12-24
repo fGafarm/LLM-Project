@@ -556,6 +556,20 @@ def build_segments(p: dict, cons: dict) -> dict:
                     r["role"] = "total"
                     changed = True
                     break
+        if changed:
+            return True
+        # 小計の行が先にあり、その内訳が後ろに並ぶ表 (ジーエス・ユアサ: 自動車電池 = 国内 + 海外)。内訳の行を「事業」から外し、
+        # 小計の行を事業として残す (内訳の名前は「国内」「海外」だけで、事業の名前として読めないため。2026-12-24)
+        for i, r in enumerate(seq):
+            if r["role"] != "seg":
+                continue
+            for j in range(i + 1, len(seq)):
+                for k in range(j + 2, len(seq) + 1):
+                    part = seq[j:k]
+                    if all(x["role"] == "seg" for x in part) and close(sum(x[key]["cur"] for x in part), r[key]["cur"], 0.0005):
+                        for x in part:
+                            x["role"] = "sub"
+                        return True
         return changed
 
     def rep_total_hit(key, per, segs, others):
@@ -569,7 +583,7 @@ def build_segments(p: dict, cons: dict) -> dict:
         return None
 
     check = {}
-    for attempt in (0, 1):
+    for attempt in (0, 1, 2):
         segs = [r for r in rows if r["role"] == "seg"]
         others = [r for r in rows if r["role"] == "other"]
         for per in ("cur", "pri"):
@@ -585,7 +599,17 @@ def build_segments(p: dict, cons: dict) -> dict:
                     if c is not None:
                         hit, tgt = "segmentTotal", c
             check[f"revenue_{per}"] = {"sum": s, "match": hit, "target": tgt if hit else None}
-        if check["revenue_cur"]["match"] or attempt or not drop_subtotals(rev_key):
+        if check["revenue_cur"]["match"] or attempt == 2:
+            break
+        if attempt == 1:
+            # 内訳の行を外しても合わない時は、外したのを戻す (合わないまま事業の顔ぶれだけ変えない)
+            subs = [r for r in rows if r["role"] == "sub"]
+            if not subs:
+                break
+            for r in subs:
+                r["role"] = "seg"
+            continue
+        if not drop_subtotals(rev_key):
             break
     segs = [r for r in rows if r["role"] == "seg"]
     others = [r for r in rows if r["role"] == "other"]
@@ -1086,8 +1110,14 @@ def facts_text(pack: dict) -> str:
         else:
             L.append(f"- 売上の割合 = その事業 ÷ 事業の合計 ({fmt_yen(seg_tot)})。" + (f"連結の{pack['revenueName']} ({fmt_yen(crev)}) とは別の物差しなので、" if crev else "")
                      + "文では「売上の◯%」ではなく「事業の合計の◯%」と書く (連結の売上に対する割合を書きたい時は、自分で割って calcs に式を書く)")
+        # 照合の相手が表の「連結」の列の数字で、損益計算書の営業利益と違う会社 (ジーエス・ユアサ: のれん等償却前 610億円 と 営業利益 602億円)。
+        # 分母を「連結の営業利益」と読まれないように、損益計算書の数字と並べて断る (2026-12-24)
+        pt = ((s.get("check") or {}).get("profit_cur") or {}).get("target")
+        oi = (cons.get("operatingIncome") or {}).get("cur")
+        pnote = (f"。この {fmt_yen(pt)} はセグメント情報の表の連結の列の数字で、損益計算書の営業利益 ({fmt_yen(oi)}) とは違う。文では分母を「連結の営業利益」と書かず、表の呼び名か金額で示す"
+                 if s.get("profitMatch") == "same" and pt and oi and abs(pt / oi - 1) > 0.002 and s.get("profitBasis") in ("営業利益", "営業利益又は営業損失", "営業損益") else "")
         if pbase_kind == "consolidated":
-            L.append(f"- 利益の割合 = その事業の利益 ÷ 連結の{s.get('profitBasis') or '利益'} ({fmt_yen(ptot)})。全部の事業が黒字の時だけ出している")
+            L.append(f"- 利益の割合 = その事業の利益 ÷ 連結の{s.get('profitBasis') or '利益'} ({fmt_yen(ptot)})。全部の事業が黒字の時だけ出している" + pnote)
         elif pbase_kind == "consolidated_ex_other":
             L.append(f"- 利益の割合 = その事業の利益 ÷ 連結の{s.get('profitBasis') or '利益'} ({fmt_yen(ptot)})。「その他」の利益は調整額でほぼ消える (子会社からの配当など) ので、"
                      "「その他」には割合を出していない。文で「その他」の利益を事業の稼ぎとして書かない")

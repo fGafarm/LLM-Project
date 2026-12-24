@@ -138,7 +138,7 @@ def parse_phrase(m: re.Match) -> dict | None:
             if len(digits) - z >= 3:
                 precs.append((prec * 10 ** z, len(digits) - z))
     return {"text": text, "value": value, "prec": prec, "sig": sig, "precs": precs, "approx": approx, "end": m.start() + used,
-            "plain": len(parts) == 1 and not parts[0][1]}
+            "plain": len(parts) == 1 and not parts[0][1], "parts": len(parts)}
 
 
 _KANJI_AMT = re.compile(r"(?<![\d,.])(?:(\d)千)?(?:(\d)百)?(?:(\d)十)?(\d)?(?=[万億兆])")
@@ -186,7 +186,10 @@ class Source:
         self.words = {w.lower() for w in ALPHA.findall(self.all)}
         self.compact = re.sub(r"[^a-z0-9]", "", self.lower)
         raw = {float(x.replace(",", "")) for x in re.findall(NUMPART, self.all)}
-        vals = {ph["value"] for ph in phrases(self.all)}
+        phs = phrases(self.all)
+        vals = {ph["value"] for ph in phs}
+        # 「5,532億3百万円」「632億87百万円」のように単位を混ぜて細かく書いた金額 (内訳の amount を百万円で書けるように。2737)
+        self.mixed = {ph["value"] for ph in phs if ph["parts"] >= 2}
         self.fact_vals = {(round(ph["value"], 6)) for ph in phrases(self.facts)}
         self.raw = sorted(raw)
         self.vals = sorted(vals | raw)
@@ -633,7 +636,7 @@ def check_one(code: str) -> tuple[list[str], list[str], dict | None]:
             fails.append(f"{bn}: {{basis, unit (百万円/千円/円/億円), items: 2〜12 件}} の形")
             continue
         u = {"百万円": 10**6, "千円": 10**3, "円": 1, "億円": 10**8}[bd["unit"]]
-        raw = set(src.raw)
+        raw = set(src.raw) | {v / u for v in src.mixed if (v / u).is_integer()}
         tot = 0.0
         tot_pri, n_pri = 0.0, 0
         rem = [it for it in bd["items"] if isinstance(it, dict) and it.get("remainder")]
