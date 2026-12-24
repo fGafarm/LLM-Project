@@ -63,7 +63,7 @@ SEG_LABEL = {"gross": "売上総利益", "revExt": "外部顧客への売上", "
              "assets": "資産", "dep": "減価償却費", "capex": "設備投資", "assetAdd": "固定資産の増加額", "rnd": "研究開発費", "impairment": "減損損失", "employees": "従業員数"}
 # 連結の数字 (軸なし)。先に書いたものを優先
 CONS_TAGS = {
-    "revenue": ["NetSales", "RevenueIFRS", "NetSalesIFRS", "OperatingRevenue1", "Revenue2IFRS", "OrdinaryIncomeBNK", "OperatingRevenue2",
+    "revenue": ["NetSales", "RevenueIFRS", "NetSalesIFRS", "OperatingRevenue1", "Revenue2IFRS", "InsuranceRevenueIFRS", "OrdinaryIncomeBNK", "OperatingIncomeINS", "OperatingRevenue2",
                 "RevenuesUSGAAPSummaryOfBusinessResults", "NetSalesSummaryOfBusinessResults", "RevenueIFRSSummaryOfBusinessResults",
                 "OperatingRevenue1SummaryOfBusinessResults", "OrdinaryIncomeSummaryOfBusinessResults",
                 "NetSalesIFRSSummaryOfBusinessResults", "OperatingRevenue2SummaryOfBusinessResults",
@@ -71,12 +71,15 @@ CONS_TAGS = {
     "operatingIncome": ["OperatingIncome", "OperatingProfitLossIFRS", "OperatingIncomeLossUSGAAPSummaryOfBusinessResults",
                         "OperatingProfitLossIFRSSummaryOfBusinessResults"],
     "ordinaryIncome": ["OrdinaryIncome", "OrdinaryIncomeLossSummaryOfBusinessResults"],
-    "pretaxIncome": ["ProfitLossBeforeTaxIFRS", "IncomeBeforeIncomeTaxes", "ProfitLossBeforeTaxIFRSSummaryOfBusinessResults"],
+    "pretaxIncome": ["ProfitLossBeforeTaxIFRS", "IncomeBeforeIncomeTaxes", "ProfitLossBeforeTaxIFRSSummaryOfBusinessResults",
+                     "ProfitLossBeforeTaxUSGAAPSummaryOfBusinessResults"],
     "businessProfit": ["BusinessProfitLossIFRS", "BusinessProfitIFRS"],
     "netIncome": ["ProfitLossAttributableToOwnersOfParent", "ProfitLossAttributableToOwnersOfParentIFRS",
                   "ProfitLossAttributableToOwnersOfParentSummaryOfBusinessResults",
-                  "ProfitLossAttributableToOwnersOfParentIFRSSummaryOfBusinessResults", "ProfitLoss", "NetIncomeLossSummaryOfBusinessResults"],
-    "totalAssets": ["Assets", "AssetsIFRS", "TotalAssetsSummaryOfBusinessResults", "TotalAssetsIFRSSummaryOfBusinessResults"],
+                  "ProfitLossAttributableToOwnersOfParentIFRSSummaryOfBusinessResults",
+                  "NetIncomeLossAttributableToOwnersOfParentUSGAAPSummaryOfBusinessResults", "ProfitLoss", "NetIncomeLossSummaryOfBusinessResults"],
+    "totalAssets": ["Assets", "AssetsIFRS", "TotalAssetsSummaryOfBusinessResults", "TotalAssetsIFRSSummaryOfBusinessResults",
+                    "TotalAssetsUSGAAPSummaryOfBusinessResults"],
     "employees": ["NumberOfEmployees"],
     "rnd": ["ResearchAndDevelopmentExpensesResearchAndDevelopmentActivities", "ResearchAndDevelopmentExpensesSGA"],
     "capex": ["CapitalExpendituresOverviewOfCapitalExpendituresEtc"],
@@ -85,7 +88,7 @@ CONS_LABEL = {"revenue": "売上高", "operatingIncome": "営業利益", "ordina
               "businessProfit": "事業利益", "netIncome": "親会社株主に帰属する当期純利益", "totalAssets": "総資産", "employees": "従業員数",
               "rnd": "研究開発費", "capex": "設備投資"}
 REV_NAME = {"NetSales": "売上高", "RevenueIFRS": "売上収益", "NetSalesIFRS": "売上高", "OperatingRevenue1": "営業収益",
-            "Revenue2IFRS": "収益", "OrdinaryIncomeBNK": "経常収益", "OperatingRevenue2": "営業収益",
+            "Revenue2IFRS": "収益", "InsuranceRevenueIFRS": "保険収益", "OrdinaryIncomeBNK": "経常収益", "OperatingIncomeINS": "経常収益", "OperatingRevenue2": "営業収益",
             "OrdinaryIncomeSummaryOfBusinessResults": "経常収益", "OperatingRevenueSEC": "営業収益", "OperatingRevenueRWY": "営業収益",
             "OperatingRevenueELE": "営業収益", "OperatingRevenue1SummaryOfBusinessResults": "営業収益",
             "RevenueIFRSSummaryOfBusinessResults": "売上収益", "RevenuesUSGAAPSummaryOfBusinessResults": "売上高"}
@@ -161,9 +164,22 @@ def latest_zips() -> dict[str, str]:
     return {c: v[1] for c, v in best.items()}
 
 
-def html2text(h: str) -> str:
-    """表の行と列を残して HTML を文字にする (表の 1 行 = 1 行、列は | で区切る)"""
+FIGURE_MARK = "[図: 有報のこの位置に図 (画像) がある。中身はこの束に入っていない]"
+
+
+def _figure(m: re.Match) -> str:
+    """大きい画像 (事業の系統図・グラフなど) の位置に印を残す。小さい画像 (矢印などの記号) は印を付けない"""
+    size = {k.lower(): float(v) for k, v in re.findall(r'(?i)\b(width|height)\s*[=:]\s*"?\s*(\d+(?:\.\d+)?)', m.group(0))}   # width="624" と style="width: 604px" の両方
+    if size.get("width", 999) < 200 or size.get("height", 999) < 100:
+        return ""
+    return f"<br/>{FIGURE_MARK}<br/>"
+
+
+def html2text(h: str, figures: bool = False) -> str:
+    """表の行と列を残して HTML を文字にする (表の 1 行 = 1 行、列は | で区切る)。figures=True なら図の位置に印を残す"""
     h = re.sub(r"(?is)<(script|style)\b.*?</\1>", "", h)
+    if figures:
+        h = re.sub(r"(?is)<img\b[^>]*>", _figure, h)
 
     def row(m: re.Match) -> str:    # 1 行分のセルを 1 行にまとめる (セルの間の改行を消す)
         cells = re.findall(r"(?is)<t[dh]\b[^>]*>(.*?)</t[dh]\s*>", m.group(1))
@@ -228,6 +244,39 @@ def _num(s: str | None):
     return int(v) if v == int(v) else v
 
 
+# 文章の中に手で印を付ける数字 (設備投資等の概要・研究開発活動)。「552億円」の 552 に百万円の印を付けている会社がある
+TEXT_FACTS = ("CapitalExpendituresOverviewOfCapitalExpendituresEtc", "ResearchAndDevelopmentExpensesResearchAndDevelopmentActivities")
+_UNIT_SCALE = {"兆円": 12, "億円": 8, "百万円": 6, "万円": 4, "千円": 3, "円": 0}
+
+
+def text_fact_fixes(z: zipfile.ZipFile) -> dict[tuple[str, str], float]:
+    """(contextRef, タグ) → 直した値。数字の印 (scale) と、数字のすぐ後ろに書いてある単位が食い違う物だけ"""
+    out: dict[tuple[str, str], float] = {}
+    for n in z.namelist():
+        if "/PublicDoc/" not in n or not n.endswith(".htm"):
+            continue
+        t = z.read(n).decode("utf-8", "replace")
+        if not any(k in t for k in TEXT_FACTS):
+            continue
+        for m in re.finditer(r"<ix:nonFraction([^>]*)>([^<]*)</ix:nonFraction>", t):
+            at = m.group(1)
+            nm = re.search(r'name="[^":]*:([^"]+)"', at)
+            if not nm or nm.group(1) not in TEXT_FACTS:
+                continue
+            sc = re.search(r'scale="(-?\d+)"', at)
+            cid = re.search(r'contextRef="([^"]+)"', at)
+            tail = html.unescape(re.sub(r"<[^>]+>", "", t[m.end():m.end() + 200])).lstrip()
+            um = re.match(r"(兆円|億円|百万円|万円|千円|円)", tail)
+            if not (sc and cid and um) or _UNIT_SCALE[um.group(1)] == int(sc.group(1)):
+                continue
+            try:
+                num = float(m.group(2).replace(",", ""))
+            except ValueError:
+                continue
+            out[(cid.group(1), nm.group(1))] = num * 10 ** _UNIT_SCALE[um.group(1)] * (-1 if 'sign="-"' in at else 1)
+    return out
+
+
 def parse(zpath: str) -> dict:
     z = zipfile.ZipFile(zpath)
     inst = [n for n in z.namelist() if "/PublicDoc/" in n and n.endswith(".xbrl") and "jpcrp" in n.split("/")[-1]]
@@ -250,6 +299,7 @@ def parse(zpath: str) -> dict:
     texts: dict[str, str] = {}
     dei: dict[str, str] = {}
     ifrs = False
+    fixes = None
     for el in root:
         tag = el.tag.split("}")[-1]
         cid = el.get("contextRef") or ""
@@ -272,6 +322,10 @@ def parse(zpath: str) -> dict:
         v = _num(el.text)
         if v is None:
             continue
+        if tag in TEXT_FACTS:
+            if fixes is None:
+                fixes = text_fact_fixes(z)
+            v = fixes.get((cid, tag), v)
         d = ctx.get(cid, {}).get("dims", {})
         if not d:
             cons[tag].setdefault(per, v)
@@ -283,6 +337,10 @@ def parse(zpath: str) -> dict:
                 order.append(mem)
             seg[mem][tag].setdefault(per, v)
     cur = ctx.get("CurrentYearDuration") or {}
+    # 会計基準は DEI の「会計基準」を正にする。名前に IFRS を含むタグ (任意適用の検討の注記など) があるだけの日本基準の会社 (みずほなど 8 社) を
+    # IFRS と書いていた (2026-12-24)
+    if dei.get("AccountingStandardsDEI"):
+        ifrs = dei["AccountingStandardsDEI"] == "IFRS"
     return {"lab": lab, "seg": seg, "order": order, "cons": cons, "solo": solo, "texts": texts, "dei": dei, "ifrs": ifrs,
             "periodStart": cur.get("start"), "periodEnd": cur.get("end")}
 
@@ -310,6 +368,10 @@ LABEL_RULES = [
     ("revInter", r"セグメント間|内部(営業収益|売上|収益)"),
     ("revTotal", r"^(売上高|売上収益|営業収益|収益|経常収益|粗利益|業務粗利益|営業総収入|純営業収益|完成工事高)(合計|計)?$"),
     ("profit", r"セグメント(利益|損益)|^営業(利益|損益|純益)|^業務純益|^事業(利益|損益)|^経常(利益|損益)|^当期(純)?利益|^税引前(当期)?利益"),
+    # 上の決まりで決まらなかった時だけ: 銀行の「連結粗利益」「実質業務粗利益」「業務粗利益 (信託勘定償却前)…」、保険の「保険収益」、
+    # 「連結業務純益」「実質業務純益」「調整後営業利益」「財務・法人所得税前利益」 (2026-12-24)
+    ("revTotal", r"^(連結|実質)?(業務)?粗利益|^保険収益$"),
+    ("profit", r"^(連結|実質)業務純益|^調整後営業(利益|損益)|^財務・法人所得税前(利益|損益)"),
 ]
 BASIS_BY_TAG = {"OperatingIncome": "営業利益", "OperatingProfitLossIFRS": "営業利益", "OrdinaryIncome": "経常利益",
                 "BusinessProfitLossIFRS": "事業利益", "ProfitLossBeforeTaxIFRS": "税引前利益",
@@ -337,10 +399,14 @@ def member_role(mem: str, label: str) -> str:
     (「トータルパックプロデュース事業」「コーポレートバンキング事業本部」を合計・調整と取り違えたため。2026-12-23)"""
     if mem in STD_MEMBER:
         return STD_MEMBER[mem][0]
-    lb = _clean(re.sub(r"[（(]注[^）)]*[）)]|※\d*", "", label or ""))
-    if re.search(r"(小計|合計|総計|セグメント計|部門計|事業計|連結|連結財務諸表計上額)$|^計$", lb) or (lb.endswith("計") and re.match(r"(Total|Subtotal)", mem)):
+    raw = re.sub(r"[（(]注[^）)]*[）)]|※\d*", "", label or "").strip()
+    lb = _clean(raw)
+    # 「◯◯（連結）」は、子会社グループを 1 つの事業として出している呼び名 (Ｔ＆Ｄユナイテッドキャピタル（連結）)。合計の行ではない
+    sub_group = bool(re.search(r".[（(]連結[）)]$", raw))
+    if not sub_group and (re.search(r"(小計|合計|総計|セグメント計|部門計|事業計|連結|連結財務諸表計上額)$|^計$", lb)
+                          or (lb.endswith("計") and re.match(r"(Total|Subtotal)", mem))):
         return "total"
-    if re.search(r"調整|消去|全社|配賦不能", lb):
+    if re.search(r"調整|消去|全社|配賦不能|^本社管理", lb):   # 「本社管理等」(三井住友FG) は事業でなく、本社の勘定と消去
         return "adj"
     if re.fullmatch(r"その他(の事業|事業|の?セグメント)?", lb):
         return "other"
@@ -365,8 +431,10 @@ def close(a, b, tol=0.004) -> bool:
 def choose_tags(p: dict, mems: list[str]) -> dict[str, str]:
     """会社ごとに、表の各項目に使うタグを 1 つ決める (決まった名前 → 無ければ呼び名で)"""
     count = collections.Counter(t for m in mems for t, v in p["seg"][m].items() if "cur" in v)
-    chosen: dict[str, str] = {}
+    chosen: dict[str, str] = dict(p.get("chosenOverride") or {})   # 注記の表 (文章) から読んだ項目 (segtext.py)
     for key, tags in SEG_TAGS.items():
+        if key in chosen:
+            continue
         for t in tags:
             if count.get(t):
                 chosen[key] = t
@@ -385,7 +453,7 @@ def build_segments(p: dict, cons: dict) -> dict:
     metas = []
     for mem in p["order"]:
         label = p["lab"].get(mem) or STD_MEMBER.get(mem, (None, None))[1] or p["lab"].get(mem.replace("Member", "")) or mem
-        metas.append((mem, re.sub(r"\s+", "", label), member_role(mem, label)))
+        metas.append((mem, re.sub(r"\s+", "", label), (p.get("roleOverride") or {}).get(mem) or member_role(mem, label)))
     seg_mems = [m for m, _, role in metas if role == "seg"]
     chosen = choose_tags(p, seg_mems or [m for m, _, _ in metas])
     rows = []
@@ -415,6 +483,32 @@ def build_segments(p: dict, cons: dict) -> dict:
             if not any(k in main for k in o if k not in ("member", "name", "role", "extra")):
                 main.update({k: v for k, v in o.items() if k not in ("member", "name", "role")})
                 rows.remove(o)
+    # まとめられずに残った 2 本目の「その他」で、売上も利益も無い行 (別の軸の端数。資生堂の「設備投資だけ」の行) は表から外す
+    for o in [r for r in rows if r["role"] == "other"][1:]:
+        if not any(k in o for k in ("revExt", "revTotal", "gross", "profit")):
+            rows.remove(o)
+    # 同じ呼び名の「事業」が 2 行に分かれている時 (メンバーが 2 つある。東京海上の「ソリューション・その他事業」) も、項目が重ならなければ 1 行に
+    seen: dict[str, dict] = {}
+    for r in list(rows):
+        if r["role"] != "seg":
+            continue
+        first = seen.setdefault(r["name"], r)
+        if first is not r and not any(k in first for k in r if k not in ("member", "name", "role", "extra")):
+            first.update({k: v for k, v in r.items() if k not in ("member", "name", "role", "extra")})
+            if r.get("extra"):
+                first["extra"] = {**r["extra"], **first.get("extra", {})}
+            rows.remove(r)
+    # 呼び名の末尾の「事業」「部門」「セグメント」だけが違う 2 行 (研究開発費や従業員数だけが別のメンバーに付いている。
+    # 日本電気の「ITサービス事業」(研究開発費だけ) と「ITサービス」) も、片方に売上も利益も無く、項目が重ならなければ 1 行に。名前は売上のある行のもの
+    base = lambda n: re.sub(r"(事業|部門|セグメント)$", "", n)
+    main_keys = ("revExt", "revTotal", "gross", "profit")
+    for r in [x for x in rows if x["role"] == "seg" and not any(k in x for k in main_keys)]:
+        cand = [x for x in rows if x is not r and x["role"] == "seg" and any(k in x for k in main_keys) and base(x["name"]) == base(r["name"])]
+        if len(cand) == 1 and not any(k in cand[0] for k in r if k not in ("member", "name", "role", "extra")):
+            cand[0].update({k: v for k, v in r.items() if k not in ("member", "name", "role", "extra")})
+            if r.get("extra"):
+                cand[0]["extra"] = {**r["extra"], **cand[0].get("extra", {})}
+            rows.remove(r)
     out = {"rows": rows, "tags": chosen, "labels": {k: re.sub(r"\s+", "", p["lab"].get(t, "")) for k, t in chosen.items() if p["lab"].get(t)}}
     segs = [r for r in rows if r["role"] == "seg"]
     # 売上がセグメントごとに無く、売上総利益で出している会社 (総合商社など) は、売上総利益を大きさの物差しにする
@@ -454,13 +548,25 @@ def build_segments(p: dict, cons: dict) -> dict:
         changed = False
         seq = [r for r in rows if r["role"] == "seg" and key in r]
         for i, r in enumerate(seq):
-            for j in range(0, i - 1):
-                part = seq[j:i]
+            # 直前までの続き (k = i) を先に見て、無ければ、間に別の事業をはさんだ続き (k < i) も見る
+            runs = [(j, i) for j in range(0, i - 1)] + [(j, k) for k in range(i - 1, 1, -1) for j in range(0, k - 1)]
+            for j, k in runs:
+                part = seq[j:k]
                 if len(part) >= 2 and all(x["role"] == "seg" for x in part) and close(sum(x[key]["cur"] for x in part), r[key]["cur"], 0.0005):
                     r["role"] = "total"
                     changed = True
                     break
         return changed
+
+    def rep_total_hit(key, per, segs, others):
+        """表に「報告セグメント計」の行しか無い会社 (銀行の管理会計の表など): 事業の合計 (+ その他・調整) がその行と合うか"""
+        for r in rows:
+            if r["role"] == "total_rep" and key in r and per in r[key]:
+                c = r[key][per]
+                for s in (total(key, per, segs), total(key, per, segs + others)):
+                    if s is not None and any(close(s + a, c) for a in adj_candidates(key, per)):
+                        return c
+        return None
 
     check = {}
     for attempt in (0, 1):
@@ -474,6 +580,10 @@ def build_segments(p: dict, cons: dict) -> dict:
                     if any(close(s + a, c) for a in adj_candidates(rev_key, per)):
                         hit, tgt = name, c
                         break
+                if not hit:
+                    c = rep_total_hit(rev_key, per, segs, others)
+                    if c is not None:
+                        hit, tgt = "segmentTotal", c
             check[f"revenue_{per}"] = {"sum": s, "match": hit, "target": tgt if hit else None}
         if check["revenue_cur"]["match"] or attempt or not drop_subtotals(rev_key):
             break
@@ -489,9 +599,13 @@ def build_segments(p: dict, cons: dict) -> dict:
                 for name, c in targets("profit", per, ["operatingIncome", "ordinaryIncome", "businessProfit", "pretaxIncome", "netIncome"]):
                     if any(close(s + a, c, 0.002) for a in adj_candidates("profit", per)):
                         hit, ptgt = name, c
-                        basis = (BASIS_BY_TAG.get(ptag) or re.sub(r"\s+", "", p["lab"].get(ptag, "")) or "セグメント利益") if name == "same" \
+                        basis = (BASIS_BY_TAG.get(ptag) or re.sub(r"[（(]△[^）)]*[）)]", "", re.sub(r"\s+", "", p["lab"].get(ptag, ""))) or "セグメント利益") if name == "same" \
                             else BASIS_NAME.get(name) or "セグメント利益の合計"
                         break
+                if not hit:
+                    c = rep_total_hit("profit", per, segs, others)
+                    if c is not None:
+                        hit, ptgt, basis = "segmentTotal", c, "セグメント利益の合計"
             check[f"profit_{per}"] = {"sum": s, "match": hit, "basis": basis, "target": ptgt if hit else None}
     out["check"] = check
     out["revenueMatch"] = check["revenue_cur"]["match"]
@@ -526,8 +640,18 @@ def profit_base(pack: dict) -> tuple[float | None, str | None]:
     tot = sum(pos)
     chk = (s.get("check") or {}).get("profit_cur") or {}
     tgt = chk.get("target")
-    if tot and tgt and chk.get("match") not in (None, "segmentTotal") and abs(tot / tgt - 1) <= 0.02:
-        return tgt, "consolidated"
+    if tot and tgt and chk.get("match") not in (None, "segmentTotal"):
+        if abs(tot / tgt - 1) <= 0.02:
+            return tgt, "consolidated"
+        # 「その他」を除いた事業の合計が連結の利益と合い、「その他」が外にはほとんど売っていない会社
+        # (持株会社が子会社から受け取る配当が「その他」に入り、調整額で消える。コムシス HD など)。
+        # 「その他」が本当の事業 (外への売上がある。清水建設など) の時は、たまたま調整額と近いだけかもしれないので当てはめない
+        rk = s.get("revKey", "revExt")
+        seg_only = sum(r["profit"]["cur"] for r in rows if "profit" in r and r["role"] == "seg")
+        other_ext = sum(r.get("revExt", r.get(rk, {})).get("cur") or 0 for r in rows if r["role"] == "other")
+        cons_rev = (pack["cons"].get("revenue") or {}).get("cur")
+        if seg_only and abs(seg_only / tgt - 1) <= 0.02 and cons_rev and other_ext / cons_rev < 0.02 and (tot - seg_only) / tot > 0.05:
+            return tgt, "consolidated_ex_other"
     return tot or None, "segments"
 
 
@@ -620,8 +744,15 @@ def site_table() -> dict:
             continue
         rep = max(reps, key=lambda x: x.get("year") or 0)
         pl = (rep.get("financialStatements") or {}).get("pl") or {}
+        op = pl.get("operatingIncome")
+        g, sga, pbt, rev = pl.get("grossProfit"), pl.get("sgaExpenses"), pl.get("incomeBeforeTax"), pl.get("revenue")
+        if (op is not None and "ordinaryIncome" not in pl and None not in (g, sga, pbt) and rev and abs((g - sga) - op) <= 1e6
+                and abs(op - pbt) > rev * 0.10):
+            # サイトの営業利益が「売上総利益 − 販管費」で作った数字で、税引前利益から売上の 1 割超ずれている会社 (2026-12-24 時点で
+            # 協和キリン: 研究開発費 1,012億円を引いていない 2,035億円 / ソフトバンクグループ: △48億円)。有報の数字ではないので並びの表に出さない
+            op = None
         tab[t] = {"name": nfc(r.get("name") or d.get("companyName") or ""), "sector": r.get("sector"), "year": rep.get("year"),
-                  "revenue": pl.get("revenue"), "operatingIncome": pl.get("operatingIncome"),
+                  "revenue": pl.get("revenue"), "operatingIncome": op,
                   "ordinaryIncome": pl.get("ordinaryIncome"), "delisted": bool(r.get("delisted"))}
     WORK.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps(tab, ensure_ascii=False), encoding="utf-8")
@@ -670,12 +801,52 @@ def links_for(code: str) -> dict | None:
     return out or None
 
 
+def mark_affiliates(links: dict | None, aff_text: str) -> dict | None:
+    """この会社を主な顧客に挙げている上場会社のうち、この会社の有報の「関係会社の状況」に名前がある会社に印を付ける。
+    子会社・関連会社との取引はグループの中の取引なので、外の仕入先と並べて読ませない (5401 日本製鉄の表に
+    日鉄ソリューションズ・黒崎播磨が印なしで並んでいた。2026-12-24)"""
+    if not links or not links.get("sellers") or not aff_text:
+        return links
+    t = re.sub(r"\s", "", unicodedata.normalize("NFKC", aff_text))
+    out = []
+    for x in links["sellers"]:
+        n = re.sub(r"\s", "", unicodedata.normalize("NFKC", x.get("sellerName") or ""))
+        hit = bool(n) and (n in t if len(n) >= 3 else bool(re.search(rf"(?:\(株\)|株式会社){re.escape(n)}|{re.escape(n)}(?:\(株\)|株式会社)", t)))
+        out.append({**x, "affiliate": True} if hit else x)
+    return {**links, "sellers": out}
+
+
 # ---------- 1 社分 ----------
+
+def summary_row_name(zpath: str, tag: str) -> str | None:
+    """経営指標の表で、そのタグの数字が載っている行の見出し。米国基準の売上の欄 (RevenuesUSGAAPSummaryOfBusinessResults) は、
+    会社によって「売上高」「営業収益」(オリックス)「収益合計」(野村) と呼び名が違う (2026-12-24)"""
+    with zipfile.ZipFile(zpath) as z:
+        for n in sorted(z.namelist()):
+            if not n.endswith(".htm"):
+                continue
+            h = z.read(n).decode("utf-8", "ignore")
+            m = re.search(rf'name="[^"]*:{tag}"', h)
+            if not m:
+                continue
+            cells = [c.strip() for c in re.split(r"[|\n]", html2text(h[max(0, m.start() - 3000):m.start()])) if c.strip()]
+            for c in reversed(cells[-4:]):
+                c = re.sub(r"[（(]注[)）]\s*[\d０-９]*", "", c)
+                c = re.sub(r"[（(][^）)]*[)）]|\s", "", c)
+                if re.fullmatch(r"売上高|営業収益|収益合計|売上収益|収益|純売上高|営業総収入|売上高及び営業収入", c):
+                    return c
+            return None
+    return None
+
 
 def build(code: str, zpath: str) -> dict:
     p = parse(zpath)
     solo_only = not any(t in p["cons"] for t in ("NetSales", "RevenueIFRS", "OperatingIncome", "OrdinaryIncome", "Assets", "AssetsIFRS",
                                                  "NetSalesIFRS", "OperatingRevenue1", "OrdinaryIncomeBNK", "ProfitLoss", "ProfitLossIFRS"))
+    # 米国基準で連結を作る会社 (コマツ・キヤノンなど) は、連結の財務諸表にタグが無く、連結の数字は経営指標の USGAAP の欄だけ。
+    # これを「連結なし」と見て単体の数字を会社全体に使っていた (2026-12-24 に直した)
+    if solo_only and any(t.endswith("USGAAPSummaryOfBusinessResults") and "cur" in v for t, v in p["cons"].items()):
+        solo_only = False
     base = p["solo"] if solo_only and p["solo"] else p["cons"]
     if solo_only:  # 連結を作っていない会社: 経営指標の欄 (軸なしで単体の数字が入る) も合わせて見る
         base = {**p["cons"], **p["solo"]}
@@ -684,7 +855,53 @@ def build(code: str, zpath: str) -> dict:
         t, v = pick(base, tags)
         if t:
             cons[key] = {"tag": t, **v}
+    # 損益計算書の一番上が営業収益 (売上高 + 営業収入) の会社 (イオン・セブン＆アイ・髙島屋など): 売上高は会社の売上の一部なので、
+    # 営業収益を連結の売上に使う。同じ額の時は呼び名を変えない (2026-12-24)
+    r = cons.get("revenue")
+    if r and r["tag"] in ("NetSales", "NetSalesSummaryOfBusinessResults"):
+        alt = "OperatingRevenue1" + r["tag"][len("NetSales"):]
+        v = base.get(alt, {})
+        if "cur" in v and v["cur"] > r["cur"] * 1.0005:
+            cons["revenue"] = {"tag": alt, **v}
+        elif r["tag"] == "NetSales" and "OperatingRevenue1" not in base:
+            # 損益計算書に営業収益の合計の行が無く、売上高と営業収入が別の行の会社 (コーナン・コメリなど): 経営指標の欄の合計を使う
+            for alt in ("OperatingRevenue1SummaryOfBusinessResults", "NetSalesAndOperatingRevenueSummaryOfBusinessResults"):
+                v = base.get(alt, {})
+                if "cur" in v and v["cur"] > r["cur"] * 1.0005:
+                    cons["revenue"] = {"tag": alt, **v}
+                    break
+    # IFRS の会社に経常利益は無い。経営指標の表に日本基準の参考の数字 (監査を受けていない) を載せる会社 (東京海上・MS&AD) の
+    # 経常利益を、IFRS の数字と同じ「全体」に並べない (2026-12-24)
+    if p.get("ifrs"):
+        cons.pop("ordinaryIncome", None)
+    # 「収益」が保険収益と同じ額の保険会社 (MS&AD) は、会社の呼び名の「保険収益」で出す (2026-12-24)
+    rr = cons.get("revenue")
+    if rr and rr["tag"] == "Revenue2IFRS" and base.get("InsuranceRevenueIFRS", {}).get("cur") == rr["cur"]:
+        cons["revenue"] = {"tag": "InsuranceRevenueIFRS", **base["InsuranceRevenueIFRS"]}
+    # IFRS で、損益計算書の「収益」(その他の収益を含む合計) と、経営指標の表の売上が違う会社 (JPX): 経営指標の表の売上と同じ額の
+    # 「営業収益」の行が損益計算書にあれば、それを連結の売上にする (業種の並びの表・会社の文と物差しをそろえる。2026-12-24)
+    if r and r["tag"] == "Revenue2IFRS":
+        sv = base.get("RevenueIFRSSummaryOfBusinessResults", {}).get("cur")
+        if sv and abs(sv - r["cur"]) > abs(r["cur"]) * 0.0005:
+            for t, v in base.items():
+                if t.endswith("IFRS") and "Summary" not in t and v.get("cur") == sv and "pri" in v \
+                        and re.sub(r"\s", "", _clean(p["lab"].get(t, ""))) == "営業収益":
+                    cons["revenue"] = {"tag": t, **v}
+                    break
     segs = build_segments(p, cons)
+    if not segs.get("nSeg"):
+        # セグメントの数字が XBRL に無い会社 (米国基準の会社・リコー): 注記の表 (文章) から読む。合計が表・連結と合った時だけ使う
+        import copy
+        import segtext
+        q = copy.deepcopy(p)
+        got = segtext.inject(q, code, html2text)
+        if got:
+            q["chosenOverride"] = got["chosen"]
+            alt = build_segments(q, cons)
+            if alt.get("nSeg", 0) >= 2 and alt.get("revenueMatch"):
+                alt["source"] = "text"
+                alt["sourceBlock"] = got["block"]
+                p, segs = q, alt
     if "revenue" not in cons:   # 独自のタグで売上を出している会社 (トヨタなど)
         cand = [segs.get("tags", {}).get(k) for k in ("revExt", "revTotal")]
         cand += [t for t in base if re.search(r"^(NetSales|Revenues?|OperatingRevenues?\d?|SalesRevenues|TotalNetRevenues|NetRevenues?)"
@@ -697,10 +914,13 @@ def build(code: str, zpath: str) -> dict:
                 break
     rtag = cons.get("revenue", {}).get("tag")
     rev_name = REV_NAME.get(rtag) or re.sub(r"^外部顧客(への|に対する)", "", _clean(p["lab"].get(rtag, ""))) or "売上高"
-    if not re.fullmatch(r"(売上高|売上収益|営業収益|収益|経常収益|営業総収入|完成工事高)", rev_name):
+    if rtag in ("RevenuesUSGAAPSummaryOfBusinessResults", "NetSalesAndOperatingRevenueSummaryOfBusinessResults"):
+        rev_name = summary_row_name(zpath, rtag) or rev_name
+    if not re.fullmatch(r"(売上高|売上収益|営業収益|収益|収益合計|純売上高|経常収益|営業総収入|完成工事高|売上高及び営業収入|保険収益)", rev_name):
         rev_name = "売上高"
     name = nfc(p["dei"].get("FilerNameInJapaneseDEI") or Path(zpath).name.split("_")[1])
     texts = []
+    aff_full = ""
     used = set()
     for title, pats, cap in SECTIONS:
         parts = []
@@ -709,7 +929,7 @@ def build(code: str, zpath: str) -> dict:
                 continue
             # 会計方針の長い説明 (収益の計上基準など) は分解の表ではないので、収益の節では後ろに回す
             used.add(tag)
-            parts.append((tag, html2text(raw)))
+            parts.append((tag, html2text(raw, figures=True)))
         if not parts:
             continue
         flat = [(tag, t, re.sub(r"\s", "", t)) for tag, t in parts]
@@ -717,8 +937,29 @@ def build(code: str, zpath: str) -> dict:
                  if not any(j != i and len(g) > len(f) and f[:400] in g for j, (_, _, g) in enumerate(flat))
                  and not any(j < i and g == f for j, (_, _, g) in enumerate(flat))]
         body = "\n\n".join(t for _, t in parts)
-        cut = len(body) > cap
-        texts.append({"title": title, "tags": [t for t, _ in parts], "text": body[:cap], "truncated": cut, "fullLength": len(body)})
+        if title == "関係会社の状況":
+            aff_full = body   # 上限で切る前の全文。主な顧客の表の「関係会社」の印に使う
+        extra = 0           # 図の印の字数は上限に数えない (印を入れた分だけ本文が削られないように)
+        for _ in range(5):
+            n = body[:cap + extra].count(FIGURE_MARK) * (len(FIGURE_MARK) + 1)
+            if n == extra:
+                break
+            extra = n
+        cut = len(body) > cap + extra
+        texts.append({"title": title, "tags": [t for t, _ in parts], "text": body[:cap + extra], "truncated": cut,
+                      "fullLength": len(body) - body.count(FIGURE_MARK) * (len(FIGURE_MARK) + 1)})
+    us_notes = p["texts"].get("NotesToConsolidatedFinancialStatementsUSGAAPTextBlock")
+    if us_notes and not any(t["title"].startswith("セグメント情報") for t in texts):
+        # 米国基準の会社は注記がひとかたまり。「セグメント情報」の見出しから先 (事業別・地域別・製品別の表) を切り出す
+        ls = html2text(us_notes).splitlines()
+        heads = [i for i, l in enumerate(ls) if len(l.strip()) <= 30 and "。" not in l and re.search(r"セグメント情報|事業別セグメント", l)]
+        if heads:
+            body = "\n".join(ls[heads[0]:])
+            cap = 16000
+            entry = {"title": "セグメント情報 (注記)", "tags": ["NotesToConsolidatedFinancialStatementsUSGAAPTextBlock"], "text": body[:cap],
+                     "truncated": len(body) > cap, "fullLength": len(body)}
+            at = next((i + 1 for i, t in enumerate(texts) if t["title"].startswith("経営者による")), len(texts))
+            texts.insert(at, entry)
     slides = WORK / "slides" / f"{code}.txt"
     if slides.exists():   # fetch_slides.py が取った通期の決算説明資料 (あれば)
         body = slides.read_text(encoding="utf-8")
@@ -730,7 +971,7 @@ def build(code: str, zpath: str) -> dict:
         "code": code, "name": name, "zip": Path(zpath).name, "docId": Path(zpath).stem.rsplit("_", 1)[-1],
         "periodStart": p["periodStart"], "periodEnd": p["periodEnd"], "ifrs": p["ifrs"], "consolidated": not solo_only,
         "accounting": p["dei"].get("AccountingStandardsDEI"), "revenueName": rev_name,
-        "cons": cons, "segments": segs, "peers": peers(code), "links": links_for(code), "texts": texts,
+        "cons": cons, "segments": segs, "peers": peers(code), "links": mark_affiliates(links_for(code), aff_full), "texts": texts,
     }
     return pack
 
@@ -763,11 +1004,23 @@ def facts_text(pack: dict) -> str:
         rk = s.get("revKey", "revExt")
         rev_label = s.get("labels", {}).get(rk) or SEG_LABEL[rk]
         profit_label = s.get("labels", {}).get("profit") or "セグメント利益"
+        # 決まった名前のタグ (OperatingIncome など) を使い、会社が別に「セグメント利益」を出していて値が違う時は、
+        # 表の見出しをタグの呼び名 (営業利益など) にする。東京瓦斯は持分法を足した額をセグメント利益と呼ぶ (2026-12-24)
+        own_seg_profit = not s.get("labels", {}).get("profit") and any(
+            re.search(r"セグメント(利益|損益)", k) and "cur" in v and "profit" in r and v["cur"] != r["profit"]["cur"]
+            for r in s["rows"] if r["role"] == "seg" for k, v in (r.get("extra") or {}).items())
+        if own_seg_profit and BASIS_BY_TAG.get(s.get("tags", {}).get("profit")):
+            profit_label = BASIS_BY_TAG[s["tags"]["profit"]]
+            L.append(f"- 表の「{profit_label}」は、会社が別に出している「セグメント利益」とは額が違う (持分法の損益などの入れ方が違う)。"
+                     "会社の言うセグメント利益は下の「セグメントのほかの項目」にある")
         if rk == "gross":
             L.append("- この会社はセグメントごとの売上を出していない。大きさは売上総利益 (粗利) で比べる。表の「売上の割合」は売上総利益の割合、「利益率」は出していない")
         how = {"same": "連結の数字と一致", "revenue": "連結の" + pack["revenueName"] + "と一致", "segmentTotal": "表の合計の行と一致 (連結の損益計算書とは別の、会社の管理上の数字)"}
         L.append("### 事業セグメント")
         m = s.get("revenueMatch")
+        if s.get("source") == "text":
+            L.append("- 事業ごとの売上・利益は、XBRL のタグではなく、連結財務諸表注記の「セグメント情報」の表 (下の本文にある) から機械が読み取った数字。"
+                     "合計が表の合計・連結の数字と合うことを確かめてある")
         L.append(f"- 売上の照合: {'セグメントの合計が' + how.get(m, '連結の数字と一致') if m else '未照合 (合計が連結と合わない。使う時は本文の表で確かめること)'}")
         if any("profit" in r for r in s["rows"]):
             pm = s.get("profitMatch")
@@ -779,7 +1032,9 @@ def facts_text(pack: dict) -> str:
         pos = [r["profit"]["cur"] for r in rows if "profit" in r]
         ptot, pbase_kind = profit_base(pack)
         L.append("")
-        L.append(f"| 事業 | {rev_label} | 前期比 | 売上の割合 | 売上 (セグメント間を含む) | その前期比 | {profit_label} | 前期比 | 利益率 | 利益の割合 | 資産 | 減価償却費 | 設備投資 | 固定資産の増加額 | 研究開発費 | 従業員数 |")
+        # 事業ごとの売上がセグメント間を含む数字しか無い会社 (双日・銀行など 27 社) は、5 列目が 1 列目と同じ物になる。同じ見出しが 2 つ並ばないようにする (2026-12-24)
+        col5 = "(1 列目と同じ)" if rk == "revTotal" else "売上 (セグメント間を含む)"
+        L.append(f"| 事業 | {rev_label} | 前期比 | 売上の割合 | {col5} | その前期比 | {profit_label} | 前期比 | 利益率 | 利益の割合 | 資産 | 減価償却費 | 設備投資 | 固定資産の増加額 | 研究開発費 | 従業員数 |")
         L.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
         for r in s["rows"]:
             if r["role"] in ("total", "total_rep"):
@@ -788,13 +1043,17 @@ def facts_text(pack: dict) -> str:
             base_rev = g("revTotal") if g("revTotal") else g(rk)
             is_seg = r["role"] in ("seg", "other")
             with_total = rk != "revTotal" and g("revTotal") is not None
+            # 調整額・全社の行はセグメント間の消去や全社費用で、損益ではない。「赤字縮小」「赤字拡大」などの言葉は付けない (2026-12-24)
+            chg = fmt_change if is_seg else (lambda c, p: (lambda t: "—" if "字" in t else t)(fmt_change(c, p)))  # noqa: E731
             L.append("| " + " | ".join([
-                r["name"], fmt_yen(g(rk)), fmt_change(g(rk), g(rk, "pri")), fmt_pct(g(rk), tot) if is_seg and g(rk) is not None else "—",
-                fmt_yen(g("revTotal")) if with_total else "—", fmt_change(g("revTotal"), g("revTotal", "pri")) if with_total else "—",
-                fmt_yen(g("profit")), fmt_change(g("profit"), g("profit", "pri")),
-                fmt_pct(g("profit"), base_rev) if is_seg and g("profit") is not None and rk != "gross" else "—",
-                fmt_pct(g("profit"), ptot) if is_seg and ptot and g("profit") is not None else "—",
-                fmt_yen(g("assets")), fmt_yen(g("dep")), fmt_yen(g("capex")), fmt_yen(g("assetAdd")), fmt_yen(g("rnd")),
+                r["name"], fmt_yen(g(rk)), chg(g(rk), g(rk, "pri")), fmt_pct(g(rk), tot) if is_seg and g(rk) is not None else "—",
+                fmt_yen(g("revTotal")) if with_total else "—", chg(g("revTotal"), g("revTotal", "pri")) if with_total else "—",
+                fmt_yen(g("profit")), chg(g("profit"), g("profit", "pri")),
+                # 利益率が ±100% を超える行は出さない (売上の物差しが利益と合っていない。保険収益に対する税引前損失など)
+                fmt_pct(g("profit"), base_rev) if is_seg and g("profit") is not None and rk != "gross" and base_rev and abs(g("profit")) <= abs(base_rev) else "—",
+                fmt_pct(g("profit"), ptot) if is_seg and ptot and g("profit") is not None and not (pbase_kind == "consolidated_ex_other" and r["role"] == "other") else "—",
+                # 減価償却費は、事業の行では大きさで出す (費用としてマイナスで出す会社・事業で符号が違う会社がある。2026-12-25)
+                fmt_yen(g("assets")), fmt_yen(abs(g("dep")) if is_seg and g("dep") is not None else g("dep")), fmt_yen(g("capex")), fmt_yen(g("assetAdd")), fmt_yen(g("rnd")),
                 f"{g('employees'):,}人" if g("employees") is not None else "—"]) + " |")
         L.append("")
         crev = (cons.get("revenue") or {}).get("cur")
@@ -806,11 +1065,24 @@ def facts_text(pack: dict) -> str:
                      + "文では「売上の◯%」ではなく「事業の合計の◯%」と書く (連結の売上に対する割合を書きたい時は、自分で割って calcs に式を書く)")
         if pbase_kind == "consolidated":
             L.append(f"- 利益の割合 = その事業の利益 ÷ 連結の{s.get('profitBasis') or '利益'} ({fmt_yen(ptot)})。全部の事業が黒字の時だけ出している")
+        elif pbase_kind == "consolidated_ex_other":
+            L.append(f"- 利益の割合 = その事業の利益 ÷ 連結の{s.get('profitBasis') or '利益'} ({fmt_yen(ptot)})。「その他」の利益は調整額でほぼ消える (子会社からの配当など) ので、"
+                     "「その他」には割合を出していない。文で「その他」の利益を事業の稼ぎとして書かない")
         elif pbase_kind == "segments":
-            L.append(f"- 利益の割合 = その事業の利益 ÷ 事業の利益の合計 ({fmt_yen(ptot)}。どの事業にも配っていない全社費用などの調整を引く前で、連結の利益とは違う)。"
-                     "全部の事業が黒字の時だけ出している。文では「利益の◯%」ではなく「事業の利益の合計の◯%」と書く (headline でも同じ)")
+            L.append(f"- 利益の割合 = その事業の利益 ÷ 事業の利益の合計 ({fmt_yen(ptot)}。どの事業にも配っていない全社費用や、事業どうしの取引の消去などの調整を引く前で、連結の利益とは違う)。"
+                     "全部の事業が黒字の時だけ出している。文では「利益の◯%」と書かず、分母が分かる形で書く (headline でも同じ)。ふつうは「事業の利益の合計の◯%」。ただし会社が「事業利益」「コア営業利益」などを連結の指標として出している時は、その指標に対する割合に読めるので、「各事業の利益を足した合計◯億円 (全社費用などを引く前) の◯%」のように合計の金額を添える")
         L.append("- 利益率 = 利益 ÷ 売上 (セグメント間を含む売上がある時はそれで割っている。外部顧客への売上と並べて書く時は、そう断る)")
-        L.append("- 「前期比」は外部顧客への売上の増減、「その前期比」はセグメント間を含む売上の増減。経営者による分析の文章がどちらの数字で増減を語っているかを確かめ、理由はその数字に付ける")
+        if rk == "revTotal":
+            # セグメント間の取引を消す調整額が無く、事業の合計が連結の売上と合う会社 (三井物産・ファーストリテイリングなど) は、
+            # 事業の間の売上が無い (ごく小さい)。「セグメント間を含む」とだけ書くと、要らない断りを書かせる (2026-12-24)
+            adj_rev = [r for r in s["rows"] if r["role"] in ("adj", "corp") and (r.get(rk) or {}).get("cur")]
+            if not adj_rev and (s.get("check") or {}).get("revenue_cur", {}).get("match") == "same" and seg_tot and crev and abs(seg_tot / crev - 1) <= 0.0005:
+                L.append(f"- この会社は事業ごとの売上を、外部顧客への売上とセグメント間の売上に分けて出していない。ただ、セグメント間の取引を消す調整額が無く、"
+                         f"事業の合計が連結の{pack['revenueName']}と合うので、事業の間の売上は無いか、ごく小さい。1 列目の売上は外部顧客への売上とみてよい")
+            else:
+                L.append("- この会社は事業ごとの売上を、外部顧客への売上とセグメント間の売上に分けて出していない。1 列目の売上はセグメント間を含む数字で、「前期比」もその増減")
+        else:
+            L.append("- 「前期比」は外部顧客への売上の増減、「その前期比」はセグメント間を含む売上の増減。経営者による分析の文章がどちらの数字で増減を語っているかを確かめ、理由はその数字に付ける")
         L.append("- 「設備投資」は「設備投資等の概要」のセグメント別の金額。「固定資産の増加額」はセグメント注記の数字で、範囲が違うので合計は全体の設備投資と合わないことがある")
         L.append("- 前期の数字: " + "、".join(
             f"{r['name']} 売上 {fmt_yen(r.get(rk, {}).get('pri'))}・利益 {fmt_yen(r.get('profit', {}).get('pri'))}" for r in rows))
@@ -841,11 +1113,14 @@ def facts_text(pack: dict) -> str:
     if lk.get("sellers"):
         sl = lk["sellers"]
         L.append("")
-        L.append(f"### この会社を「主な顧客」(売上の 1 割以上を占める相手) に挙げている上場会社 — {len(sl)}社 (各社の有報の表から機械で集めた。表で書いている会社だけなので、これで全部ではない)")
+        more = " (下の表は金額の大きい 15社)" if len(sl) > 15 else ""
+        L.append(f"### この会社を「主な顧客」に挙げている上場会社 — {len(sl)}社{more} (各社が有報の主な相手先の表に載せた物を機械で集めた。ふつうは売上の 1 割以上の相手だが、1 割に満たない相手を載せる会社もある。表で書いている会社だけなので、これで全部ではない)")
         L.append("| 会社 | この会社への売上 | その会社の売上に占める割合 |")
         L.append("|---|---|---|")
         for x in sl[:15]:
-            L.append(f"| {x['sellerName']} ({x['seller']}) | {fmt_yen(x['amount'])} | {x['share']}% |")
+            L.append(f"| {x['sellerName']} ({x['seller']}){' ※' if x.get('affiliate') else ''} | {fmt_yen(x['amount'])} | {x['share']}% |")
+        if any(x.get("affiliate") for x in sl[:15]):
+            L.append("※ = この会社の有報の「関係会社の状況」に名前がある会社 (子会社・関連会社など)。グループの中の取引なので、外の取引先と並べて書かない")
     return "\n".join(L)
 
 

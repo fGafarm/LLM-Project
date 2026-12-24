@@ -5,6 +5,8 @@
         pack.py は {code}.txt があれば、束に「決算説明資料」の節として足す
 【呼び出し元】手動。会社の URL は、手元の決算短信 PDF の表紙の「URL」欄から取る (q1_recovery と同じやり方)
 【状態】2026-12-23 新規。静的な HTML だけを読む (JavaScript で一覧を出すサイトは取れない)。
+        2026-12-24: 相手の robots.txt を読み、機械の取得を断っている所からは取らない (IR の配信基盤 eir-parts.net・xj-storage.jp は全面お断り)。
+        ブラウザのふりをするのをやめ、機械だと名乗る。そのぶん取れる会社は減る
         サーバーへの負荷: 1 社ずつ別サイト・ページ間 0.6 秒・1 社 最大 40 ページ
 
 使い方:
@@ -19,6 +21,7 @@ import re
 import sys
 import time
 import unicodedata
+import urllib.robotparser
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -31,8 +34,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pack as P  # noqa: E402
 
 SLIDES = P.WORK / "slides"
-UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36",
-      "Accept-Language": "ja,en;q=0.5"}
+AGENT = "slides-archiver"   # 機械であることを隠さない。robots.txt もこの名前で読む
+UA = {"User-Agent": f"Mozilla/5.0 (compatible; {AGENT})", "Accept-Language": "ja,en;q=0.5"}
+_ROBOTS: dict[str, object] = {}
+
+
+def allowed(s, url: str) -> bool:
+    """相手の robots.txt が、この URL を機械で取ることを許しているか。
+    robots.txt が無い (404) サイトは制限なし。robots.txt 自体を拒まれた (401/403)・読めなかったサイトは取らない"""
+    pu = urlparse(url)
+    key = f"{pu.scheme}://{pu.netloc}"
+    if key not in _ROBOTS:
+        rp: object = urllib.robotparser.RobotFileParser()
+        try:
+            r = s.get(key + "/robots.txt", timeout=10)
+            if r.status_code == 200:
+                rp.parse(r.text.splitlines())
+            elif r.status_code in (401, 403):
+                rp = False
+            else:
+                rp.parse([])
+        except Exception:  # noqa: BLE001
+            rp = False
+        _ROBOTS[key] = rp
+    rp = _ROBOTS[key]
+    return bool(rp) and rp.can_fetch(AGENT, url)
 NAV = [(re.compile(r"決算説明|説明会|プレゼンテーション|presentation|briefing|決算資料|決算情報|決算発表|IRライブラリ|ir_?library|irlib|library|ライブラリ|資料室|"
                    r"ir/document|ir/docs|results|kessan|event|イベント", re.I), 10),
        (re.compile(r"(^|/)ir(/|$|\.|_|-)|investor|投資家|株主|IR情報|IR", re.I), 6),
@@ -150,6 +176,7 @@ def crawl(code: str, period_end: str) -> dict:
     s = requests.Session()
     s.headers.update(UA)
     heap, seen, tried, cands = [], set(), set(), []
+    blocked: set[str] = set()   # robots.txt で機械の取得を断っているホスト (取っていない)
     seeds = [start] + [base + p for p in ("/ir/", "/ir/library/", "/ir/library/presentation/", "/ir/library/results/", "/ir/event/", "/ja/ir/",
                                            "/jp/ir/", "/ir/index.html", "/ir/library/briefing/", "/ir/data/")]
     for i, u in enumerate(seeds):
@@ -163,6 +190,9 @@ def crawl(code: str, period_end: str) -> dict:
             continue
         seen.add(url)
         if url.lower().split("?")[0].endswith((".pdf", ".zip", ".xlsx", ".jpg", ".png", ".mp4")):
+            continue
+        if not allowed(s, url):
+            blocked.add(urlparse(url).netloc)
             continue
         try:
             r = s.get(url, timeout=15)
@@ -211,6 +241,9 @@ def crawl(code: str, period_end: str) -> dict:
             if href in tried:
                 continue
             tried.add(href)
+            if not allowed(s, href):
+                blocked.add(urlparse(href).netloc)
+                continue
             try:
                 pr = s.get(href, timeout=40)
             except Exception:  # noqa: BLE001
@@ -234,9 +267,9 @@ def crawl(code: str, period_end: str) -> dict:
             (SLIDES / f"{code}.txt").write_text(body, encoding="utf-8")
             rec.update({"found": {"href": href, "text": txt, "page": page, "pages": npg, "chars": len(body)}, "fetched": time.strftime("%Y-%m-%d")})
             (SLIDES / f"{code}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8")
-            return {**rec, "pagesCrawled": pages_n, "secs": round(time.time() - t0)}
+            return {**rec, "pagesCrawled": pages_n, "secs": round(time.time() - t0), "blocked": sorted(blocked)}
         time.sleep(0.6)
-    return {**rec, "pagesCrawled": pages_n, "secs": round(time.time() - t0), "tried": len(tried), "rejected": why[:5]}
+    return {**rec, "pagesCrawled": pages_n, "secs": round(time.time() - t0), "tried": len(tried), "rejected": why[:5], "blocked": sorted(blocked)}
 
 
 def main() -> int:

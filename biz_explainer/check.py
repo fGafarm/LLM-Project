@@ -41,9 +41,9 @@ PHRASE = re.compile(rf"(約|およそ|ほぼ)?({NUMPART})(兆|億|百万|万|千
 SUBPART = re.compile(rf"({NUMPART})(兆|億|百万|万|千)?")
 KATA = re.compile(r"[ァ-ヶー]{3,}")
 ALPHA = re.compile(r"[A-Za-z][A-Za-z0-9&\-]*[A-Za-z0-9]|[A-Za-z]")
-META = re.compile(r"有価証券報告書|有報|本報告書|決算短信|記載され|記載があ|記載がな|記載はな|開示され|開示してい|によれば|によると|抜き出し|数字の表|提供された"
+META = re.compile(r"有価証券報告書|有報|本報告書|決算短信|記載され|記載があ|記載がな|記載はな|開示され|開示してい|によれば|によると(?!ころ|し|する|され|み)|抜き出し|数字の表|提供された"
                   r"|不明|情報がな|言及")
-JUDGE = re.compile(r"有望|魅力的|割安|割高|買い時|売り時|仕込み時|買い推奨|売り推奨|今が買い|視点で買い|おすすめ|強気|弱気|投資すべき|どちらが投資先|狙い目|中長期的?の?勝者|有力候補|避けるべき|買いのチャンス|売り逃げ|全力買い|期待できる|期待される|見込まれる|と予想|だろう|でしょう|思われる|と考えられる|可能性が高い")
+JUDGE = re.compile(r"有望|魅力的|割安|割高|買い時|売り時|仕込み時|買い推奨|売り推奨|今が買い|視点で買い|おすすめ|強気|弱気|投資すべき|どちらが投資先|狙い目|中長期的?の?勝者|有力候補|避けるべき|買いのチャンス|売り逃げ|全力買い|期待できる|期待される|見込まれる|と予想(?!して)|だろう|でしょう(?!ゆ)|思われる|と考えられる|可能性が高い")
 POLITE = re.compile(r"(?:です|ます|でした|ました|ません)(?:。|が、|ので|$)")
 WARI = re.compile(r"\d\s*割")
 ALLOW_ALPHA = {w.lower() for w in """
@@ -141,10 +141,24 @@ def parse_phrase(m: re.Match) -> dict | None:
             "plain": len(parts) == 1 and not parts[0][1]}
 
 
+_KANJI_AMT = re.compile(r"(?<![\d,.])(?:(\d)千)?(?:(\d)百)?(?:(\d)十)?(\d)?(?=[万億兆])")
+
+
+def kanji_digits(s: str) -> str:
+    """「9千6百万円」「3億2千万円」のように、千・百・十を漢字で書いた金額を数字に直す (信越化学などの有報の書き方)。
+    「25百万円」「1,234百万円」(百万を単位に使う書き方) は、前に数字があるので当たらない"""
+    def rep(m: re.Match) -> str:
+        if not (m.group(1) or m.group(2) or m.group(3)):
+            return m.group(0)
+        n = int(m.group(1) or 0) * 1000 + int(m.group(2) or 0) * 100 + int(m.group(3) or 0) * 10 + int(m.group(4) or 0)
+        return f"{n:,}"
+    return _KANJI_AMT.sub(rep, s)
+
+
 def phrases(s: str) -> list[dict]:
     out = []
     pos = 0
-    s = nk(s)
+    s = kanji_digits(nk(s))
     while True:
         m = PHRASE.search(s, pos)
         if not m:
@@ -198,28 +212,46 @@ class Source:
                         return True
                 else:
                     q = x / prec
-                    if abs(math.floor(q + 1e-9) * prec - v) < prec * 1e-6 or abs(round(q) * prec - v) < prec * 1e-6:
+                    if abs(math.floor(q + 1e-9) * prec - v) < prec * 1e-6 or abs(half_up(q) * prec - v) < prec * 1e-6:
                         return True
                 i += 1
         return False
+
+
+def half_up(q: float) -> int:
+    """四捨五入 (.5 は切り上げ)。Python の round は偶数に丸めるので、107,450百万円 が 1,074億円になる。
+    ページの表とグラフは 1,075億円と出すので、文もそちらに合わせる"""
+    return math.floor(q + 0.5 + 1e-9)
 
 
 def trunc_only(src: Source, v: float, prec: float) -> float | None:
     """金額 v が、より細かい元の数字の「切り捨て」でしか合わない時、四捨五入した値を返す (合っていれば None)。
     数字の表とグラフは四捨五入なので、文だけ切り捨てだと同じページの中で 1 ずれて見える"""
     best = None
+    # 本文の「142億63百万円」のように単位つきで細かく書いた数字 (raw には 142 と 63 に分かれて入る) も、四捨五入の元として見る (7951)
+    i = bisect.bisect_left(src.vals, v - prec / 2 - 1e-9)
+    while i < len(src.vals) and src.vals[i] < v + prec + 1e-9:
+        x = src.vals[i]
+        i += 1
+        if abs(x / prec - round(x / prec)) > 1e-9:
+            if abs(half_up(x / prec) * prec - v) < prec * 1e-6:
+                return None
+            if abs(math.floor(x / prec + 1e-9) * prec - v) < prec * 1e-6:
+                best = half_up(x / prec) * prec
     for u in (1, 10**3, 10**6):
         lo, hi = (v - prec / 2) / u, (v + prec) / u
         i = bisect.bisect_left(src.raw, lo - 1e-9)
         while i < len(src.raw) and src.raw[i] < hi + 1e-9:
             x = src.raw[i] * u
             i += 1
+            if u != 1 and src.raw[i - 1] >= 1000 and abs(x - v) < prec * 1e-6:
+                return None   # 細かい単位の表の数字がちょうど同じ額 (32,200百万円 = 322億円)。切り捨てではない (近くの別の数字 32,268 に引きずられない)
             if abs(x / prec - round(x / prec)) < 1e-9 or (u != 1 and src.raw[i - 1] < 100):
                 continue   # 同じ粗さの数字 (本文の「3兆9,633億円」そのもの) は元の数字ではない
-            if abs(round(x / prec) * prec - v) < prec * 1e-6:
+            if abs(half_up(x / prec) * prec - v) < prec * 1e-6:
                 return None   # 四捨五入で合う元の数字がある
             if abs(math.floor(x / prec + 1e-9) * prec - v) < prec * 1e-6:
-                best = round(x / prec) * prec
+                best = half_up(x / prec) * prec
     return best
 
 
@@ -276,7 +308,8 @@ def check_numbers(name: str, text: str, src: Source, calc_vals: list[dict], fail
         if any(src.has_value(v, pr, sg, percent) for pr, sg in ph["precs"]):
             if warns is not None and not percent and ph["sig"] >= 3 and suf.startswith("円") and ph["prec"] >= 10**4:
                 r = trunc_only(src, v, ph["prec"])
-                if r is not None:
+                # 有報の本文に同じ形 (「258億円」) でそのまま書いてある数字は、切り捨てではない (別の数字 25,851 とたまたま頭がそろっただけ)
+                if r is not None and P.fmt_yen(r) != ph["text"] + "円" and flat(nk(ph["text"]).lstrip("約およそほぼ") + "円") not in src.flat:
                     warns.append(f"{name}: 「{ph['text']}円」は切り捨て。四捨五入だと {P.fmt_yen(r)} (数字の表・グラフは四捨五入なので、そろえる)")
             continue
         fails.append(f"{name}: 材料に無い数字 「{ph['prefix'][-2:]}{ph['text']}{suf[:2]}」 (数字の表か本文の数字を使う。自分で計算したら calcs に式を書く)")
@@ -284,7 +317,7 @@ def check_numbers(name: str, text: str, src: Source, calc_vals: list[dict], fail
 
 def row_values(pack: dict) -> dict[str, set]:
     """数字の表の事業ごとの行にある値 (事業名 → 値の集合)。別の事業の数字を書いていないかを見るのに使う"""
-    out: dict[str, set] = {}
+    out: dict[str, set] = _Rows()
     names = [r["name"] for r in pack["segments"].get("rows", []) if r["role"] in ("seg", "other")]
     for line in P.facts_text(pack).split("\n"):
         if not line.startswith("| "):
@@ -292,10 +325,25 @@ def row_values(pack: dict) -> dict[str, set]:
         cells = [c.strip() for c in line.strip("|").split("|")]
         if cells and cells[0] in names:
             out[cells[0]] = {round(ph["value"], 6) for c in cells[1:] for ph in phrases(c)}
+    # その事業の前期の金額は「自分の数字」(表には前期比しか無い。パナソニックのスマートライフの前期の利益 416億円が、
+    # 「その他」の行の 416億円と同じ値で落ちた)。ほかの事業の数字かどうかを見る側 (out) には足さない (たまたま同じ値が増えるだけ)。2026-12-24
+    for r in pack["segments"].get("rows", []):
+        if r["name"] in out:
+            for k in ("revExt", "revInter", "revTotal", "profit", "dep", "assetAdd"):
+                v = (r.get(k) or {}).get("pri")
+                if isinstance(v, (int, float)):
+                    out.prior.setdefault(r["name"], set()).update(round(ph["value"], 6) for ph in phrases(P.fmt_yen(abs(v))))
     return out
 
 
-def check_cross(seg_name: str, tag: str, text: str, rows: dict[str, set], src: Source, fails: list[str]) -> None:
+class _Rows(dict):
+    """事業名 → 今期の表の値の集合。prior は 事業名 → その事業の前期の金額"""
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.prior: dict[str, set] = {}
+
+
+def check_cross(seg_name: str, tag: str, text: str, rows: dict[str, set], src: Source, fails: list[str], calc_vals: list[dict] | None = None) -> None:
     """この事業の文に、数字の表の「別の事業の行」にしか無い数字が出てきたら、同じ文にその事業の名前が要る"""
     mine = rows.get(seg_name)
     if mine is None:
@@ -304,7 +352,9 @@ def check_cross(seg_name: str, tag: str, text: str, rows: dict[str, set], src: S
     for sent in re.split(r"(?<=。)", nk(text)):
         for ph in phrases(sent):
             v = round(ph["value"], 6)
-            if ph["plain"] and v <= 12 or v in mine:
+            if ph["plain"] and v <= 12 or v in mine or v in getattr(rows, "prior", {}).get(seg_name, ()):
+                continue
+            if any(abs(c["value"] - ph["value"]) < 1e-9 for c in calc_vals or []):   # calcs に式がある数字
                 continue
             owners = [n for n, vs in rows.items() if n != seg_name and v in vs]
             if not owners or len(owners) == len(rows) - 1:
@@ -348,6 +398,10 @@ def check_words(name: str, text: str, src: Source, fails: list[str]) -> None:
     for n, tick in listed_names():
         if n in t and n not in src.all:
             if re.fullmatch(r"[ァ-ヶー]+", n) and not re.search(rf"(?<![ァ-ヶー]){re.escape(n)}(?![ァ-ヶー])", t):
+                continue
+            # 漢字で始まる短い呼び名が、前の漢字とつながった別の言葉の一部でしか出てこない時は会社名ではない
+            # (「競争力の源」の中の「力の源」(3561)。2026-12-24)
+            if len(n) <= 4 and re.match(r"[一-龥]", n) and not re.search(rf"(?<![一-龥]){re.escape(n)}", t):
                 continue
             fails.append(f"{name}: 有報に出てこない上場会社名 「{n}」 ({tick})")
             break
@@ -499,13 +553,17 @@ def check_one(code: str) -> tuple[list[str], list[str], dict | None]:
         miss = [n for n in need if n not in names]
         if miss:
             fails.append(f"segments: 数字の表の事業が抜けている {miss} (name は表の事業名と同じ字にする)")
-        extra = [n for n in names if n not in [r["name"] for r in table]]
+        # 売上の欄が「—」でも利益などがある報告セグメント (東京海上のソリューション・その他事業) は書いてよい (2026-12-24)
+        extra = [n for n in names if n not in [r["name"] for r in pack["segments"].get("rows", []) if r["role"] in ("seg", "other")]]
         if extra:
             fails.append(f"segments: 数字の表に無い事業名 {extra}")
     elif not (1 <= len(segs) <= 5):
         fails.append(f"segments: {len(segs)} 件 (セグメントが 1 つの会社は、商品・サービスの柱ごとに 1〜5 件)")
     if len(set(names)) != len(names):
         fails.append("segments: 同じ name が 2 回ある")
+    for sg in segs:   # セグメントが地域の会社で、有報がその区分を定義している時だけ書く (地図のマス)
+        if isinstance(sg, dict) and "areas" in sg and not (isinstance(sg["areas"], list) and sg["areas"] and all(x in AREAS for x in sg["areas"])):
+            fails.append(f"segments[{sg.get('name')}]: areas は {'/'.join(AREAS)} の配列")
     for i, s in enumerate(segs):
         if not isinstance(s, dict) or not isinstance(s.get("name"), str):
             fails.append(f"segments[{i}]: 形が違う")
@@ -527,10 +585,10 @@ def check_one(code: str) -> tuple[list[str], list[str], dict | None]:
         check_block(tag, s, src, pack, fails, texts, need_text=True)
         for key in ("business", "numbers"):
             if isinstance(s.get(key), str):
-                check_cross(s["name"], f"{tag}.{key}", s[key], rows, src, fails)
+                check_cross(s["name"], f"{tag}.{key}", s[key], rows, src, fails, calc_vals)
         for key in ("customers", "position"):
             if isinstance(s.get(key), dict) and isinstance(s[key].get("text"), str):
-                check_cross(s["name"], f"{tag}.{key}", s[key]["text"], rows, src, fails)
+                check_cross(s["name"], f"{tag}.{key}", s[key]["text"], rows, src, fails, calc_vals)
     if not any(isinstance(x, dict) and (x.get("strengths") or x.get("position")) for x in segs + [out.get("company") or {}]):
         warns.append("強み・業界の位置がどこにも無い")
     drivers = out.get("drivers") or []
@@ -552,6 +610,8 @@ def check_one(code: str) -> tuple[list[str], list[str], dict | None]:
             fails.append("structure: {text, quotes} の形")
         else:
             texts.append(("structure", stc["text"]))
+            if re.search(r"当社(への売上|を主な顧客)", stc["text"]):   # 説明している会社そのものを「当社」と書いている (読み手には誰のことか分からない)
+                warns.append("structure: 「当社への売上」「当社を主な顧客」は、会社の名前か「この会社」で書く (「当社」は親会社 1 社を指す時だけ)")
             qs = stc.get("quotes") or []
             if not isinstance(qs, list) or not (1 <= len(qs) <= 6):
                 fails.append("structure.quotes: 1〜6 件")
@@ -574,14 +634,33 @@ def check_one(code: str) -> tuple[list[str], list[str], dict | None]:
         raw = set(src.raw)
         tot = 0.0
         tot_pri, n_pri = 0.0, 0
+        rem = [it for it in bd["items"] if isinstance(it, dict) and it.get("remainder")]
+        if rem:   # 「それ以外」: 金額は機械が 連結の売上 − ほかの項目 で入れる (書き手は amount を書かない)
+            c_rev = pack["cons"].get("revenue", {})
+            others = [it for it in bd["items"] if isinstance(it, dict) and not it.get("remainder")]
+            if len(rem) != 1 or not c_rev.get("cur") or not all(isinstance(it.get("amount"), (int, float)) for it in others):
+                fails.append(f"{bn}: remainder は 1 項目だけ (ほかの項目には amount が要る)")
+                continue
+            rem[0]["amount"] = round(c_rev["cur"] / u - sum(it["amount"] for it in others), 3)
+            if rem[0]["amount"] <= 0:
+                fails.append(f"{bn}: ほかの項目の合計が連結の売上を超えている")
+                continue
+            if all(isinstance(it.get("amountPrior"), (int, float)) for it in others) and c_rev.get("pri"):
+                rem[0]["amountPrior"] = round(c_rev["pri"] / u - sum(it["amountPrior"] for it in others), 3)
+            else:
+                rem[0].pop("amountPrior", None)
         for j, it in enumerate(bd["items"]):
             if not isinstance(it, dict) or not isinstance(it.get("label"), str) or not isinstance(it.get("amount"), (int, float)):
                 fails.append(f"{bn}.items[{j}]: label と amount (数) が要る")
                 continue
             so = it.get("sumOf")
+            # 消去・調整の行をいくつか足して 1 行にする時は、sumOf にマイナスの数字を書ける (表の △70 は 70 として本文にある。6724)
+            in_raw = lambda x, _neg=bool(re.search(r"調整|消去", it["label"])): float(x) in raw or (x < 0 and _neg and float(-x) in raw)
             if so:
-                if not isinstance(so, list) or not all(isinstance(x, (int, float)) and float(x) in raw for x in so) or abs(sum(so) - it["amount"]) > 0.5:
+                if not isinstance(so, list) or not all(isinstance(x, (int, float)) and in_raw(x) for x in so) or abs(sum(so) - it["amount"]) > 0.5:
                     fails.append(f"{bn}.items[{j}]: sumOf の数字が本文に無いか、合計が amount と違う")
+            elif it.get("remainder"):
+                pass
             elif float(it["amount"]) not in raw and not (it["amount"] < 0 and re.search(r"調整|消去", it["label"]) and float(-it["amount"]) in raw):
                 fails.append(f"{bn}.items[{j}]: 金額 {it['amount']:,} が有報の本文に無い (いくつかを足した項目は sumOf に元の数字を書く)")
             if flat(it["label"]) not in src.flat and not it["label"].startswith("その他"):
@@ -595,8 +674,14 @@ def check_one(code: str) -> tuple[list[str], list[str], dict | None]:
                 if not isinstance(ap, (int, float)):
                     fails.append(f"{bn}.items[{j}]: amountPrior は数")
                 elif sop:
-                    if not isinstance(sop, list) or not all(isinstance(x, (int, float)) and float(x) in raw for x in sop) or abs(sum(sop) - ap) > 0.5:
+                    if not isinstance(sop, list) or not all(isinstance(x, (int, float)) and in_raw(x) for x in sop) or abs(sum(sop) - ap) > 0.5:
                         fails.append(f"{bn}.items[{j}]: sumOfPrior の数字が本文に無いか、合計が amountPrior と違う")
+                    else:
+                        tot_pri += ap * u
+                elif it.get("remainder") or ap == 0:
+                    # 0 は、今期に加わった項目で前期の欄が「－」の時 (ANA の NCA収入)。0 を誤って入れても、前期の合計が
+                    # 前期の連結の売上と合うかの検査 (下) で落ちる (2026-12-24)
+                    tot_pri += ap * u
                 elif float(ap) not in raw and not (ap < 0 and re.search(r"調整|消去", it["label"]) and float(-ap) in raw):
                     fails.append(f"{bn}.items[{j}]: 前期の金額 {ap:,} が有報の本文に無い (足した項目は sumOfPrior に元の数字を書く)")
                 else:
@@ -656,11 +741,13 @@ def final_shape(pack: dict, out: dict) -> dict:
                 num.update({"profit": g("profit"), "profitPrior": g("profit", "pri"),
                             # 売上がごく小さい「その他」は利益率が -600% などになる → ±100% を超えたら出さない
                             "margin": (lambda m: m if abs(m) <= 100 else None)(round(g("profit") / base * 100, 1)) if base and g("profit") is not None and rk != "gross" else None,
-                            "profitShare": round(g("profit") / ptot * 100, 1) if ptot and g("profit") is not None else None})
-            num.update({"revenueTotalPrior": g("revTotal", "pri") if rk != "revTotal" else None, "assets": g("assets"), "depreciation": g("dep"),
+                            "profitShare": round(g("profit") / ptot * 100, 1) if ptot and g("profit") is not None
+                            and not (pbase_kind == "consolidated_ex_other" and r["role"] == "other") else None})
+            num.update({"revenueTotalPrior": g("revTotal", "pri") if rk != "revTotal" else None, "assets": g("assets"), "depreciation": abs(g("dep")) if g("dep") is not None else None,   # 減価償却費をマイナスで出す会社がある (日立建機は事業で符号が違う)
+                        
                         "capex": g("capex"), "assetIncrease": g("assetAdd"), "rnd": g("rnd"), "employees": g("employees")})
             e.update({k: v for k, v in num.items() if v is not None})
-        for k in ("business", "products", "customers", "position", "strengths", "numbers", "numbersQuotes"):
+        for k in ("business", "products", "customers", "position", "strengths", "numbers", "numbersQuotes", "areas"):
             if w.get(k):
                 e[k] = w[k]
         segs.append(e)
@@ -677,7 +764,8 @@ def final_shape(pack: dict, out: dict) -> dict:
         "segmentProfitName": ((s.get("labels", {}).get("profit") or "セグメント利益") if s.get("profitMatch") == "segmentTotal" else s.get("profitBasis"))
         if s.get("profitMatch") else None,
         "reconciled": {"revenue": s.get("revenueMatch"), "profit": s.get("profitMatch")} if s.get("nSeg", 0) >= 2 else None,
-        "profitShareBase": pbase_kind if s.get("nSeg", 0) >= 2 and s.get("profitMatch") else None,
+        "profitShareBase": ("consolidated" if pbase_kind == "consolidated_ex_other" else pbase_kind) if s.get("nSeg", 0) >= 2 and s.get("profitMatch") else None,
+        "profitShareNoOther": True if pbase_kind == "consolidated_ex_other" else None,
         "shareBase": base_kind if s.get("nSeg", 0) >= 2 and s.get("revenueMatch") else None,   # 売上の割合の分母: consolidated = 連結の売上 / segments = 事業の合計
         "total": {k: {"cur": c[k]["cur"], "pri": c[k].get("pri")} for k in ("revenue", "operatingIncome", "ordinaryIncome", "netIncome") if k in c},
         "segments": segs,

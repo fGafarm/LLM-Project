@@ -67,7 +67,7 @@ def one(args):
         rows.append({"fy": int(p["periodEnd"][:4]), "periodEnd": p["periodEnd"], "docId": Path(z).stem.rsplit("_", 1)[-1],
                      "sizeName": s.get("labels", {}).get(rk) or P.SEG_LABEL[rk], "profitBasis": s.get("profitBasis") if s.get("profitMatch") else None,
                      "items": items})
-    if rows:
+    if rows or (DEST / f"{code}.json").exists():   # 作り直して 0 年度になった会社は、前の版を残さず空にする
         (DEST / f"{code}.json").write_text(json.dumps(rows, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     return code, len(zips), len(rows)
 

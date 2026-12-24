@@ -112,20 +112,20 @@ _ALL_AREAS = ["JP", "CN", "EA", "SEA", "IN", "OCE", "MEA", "EU", "NA", "LATAM"]
 _AREA_PATS = [   # 上から順に当て、当たった言葉は消してから次へ (「東南アジア」を「アジア」に二重に当てない)
     (r"海外|日本以外|日本を除く(全|地域)", [a for a in _ALL_AREAS if a != "JP"]),
     (r"EMEA|欧州・?中東・?アフリカ|欧阿中東", ["EU", "MEA"]),
-    (r"アジア・?パシフィック|アジア太平洋|アジア・?オセアニア|アジア・?大洋州|APAC", ["CN", "EA", "SEA", "IN", "OCE"]),
-    (r"米州|米大陸|北中米|南北アメリカ|アメリカス|アメリカズ|Americas", ["NA", "LATAM"]),
+    (r"(?<![東南西])アジア・?パシフィック|(?<![東南西])アジア太平洋|(?<![東南西])アジア・?オセアニア|(?<![東南西])アジア・?大洋州|APAC", ["CN", "SEA", "EA", "IN", "OCE"]),   # 「東南アジア・オセアニア」は東南アジアとオセアニアだけ
+    (r"米州|米大陸|南北アメリカ|アメリカス|アメリカズ|Americas", ["NA", "LATAM"]),
     (r"欧米|米欧", ["EU", "NA"]),
     (r"東南アジア|ASEAN|アセアン|タイ|インドネシア|ベトナム|シンガポール|マレーシア|フィリピン", ["SEA"]),
     (r"南アジア|南西アジア|インド", ["IN"]),
     (r"東アジア", ["CN", "EA"]),
-    (r"グレーターチャイナ|中華圏|中国|香港", ["CN"]),
+    (r"グレーターチャイナ|中華圏|中華人民共和国|中国|香港", ["CN"]),   # 「中華人民共和国」は「中国」の字を含まない (セイコーエプソン)
     (r"韓国|台湾", ["EA"]),
     (r"オセアニア|大洋州|豪州|オーストラリア|ニュージーランド", ["OCE"]),
     (r"中近東|中東|アフリカ", ["MEA"]),
     (r"中南米|南米|ラテンアメリカ|ブラジル", ["LATAM"]),
-    (r"北米|米国|アメリカ|カナダ|メキシコ|USA|U\.S\.", ["NA"]),
-    (r"欧州|ヨーロッパ|英国|ドイツ|フランス|イタリア|オランダ|スイス|ロシア|EU|Europe", ["EU"]),
-    (r"アジア|Asia", ["CN", "EA", "SEA", "IN"]),
+    (r"北中米|北米|米国|アメリカ|カナダ|メキシコ|USA|U\.S\.", ["NA"]),   # 「北中米」は南米を含まないので、中南米のマスは塗らない (メキシコと同じ扱い)
+    (r"欧州|ヨーロッパ|英国|ドイツ|フランス|イタリア|オランダ|スイス|EU|Europe", ["EU"]),   # 「ロシア/CIS」は 10 マスのどれでもないので当てない (欧州に当てると「欧州およびカナダ」のマスを奪う。武田)
+    (r"アジア|Asia", ["CN", "SEA", "EA", "IN"]),   # 中国が別の行で抜けた時は東南アジアのマスが先頭になる (数字は先頭のマスに出る。韓国・台湾のマスに出ると、韓国・台湾だけの数字に読める。2026-12-25)
     (r"日本|国内|Japan", ["JP"]),
 ]
 
@@ -146,26 +146,85 @@ def areas_of(label: str) -> list[str]:
 
 
 def _scan(t: str) -> list[str]:
-    out: list[str] = []
+    """呼び名に出てくる順に並べる (「欧州・中近東」→ EU, MEA)。表示側は、何マスかにまたがる区分の数字を先頭のマスに書く"""
+    hits: list[tuple[int, list[str]]] = []
     for pat, ar in _AREA_PATS:
-        if re.search(pat, t):
-            t = re.sub(pat, " ", t)
-            out += [a for a in ar if a not in out]
-    return [a for a in _ALL_AREAS if a in out]
+        for m in re.finditer(pat, t):
+            hits.append((m.start(), ar))
+        t = re.sub(pat, lambda m: " " * len(m.group(0)), t)   # 当たった言葉は同じ長さの空白にして、位置をずらさない
+    out: list[str] = []
+    for _, ar in sorted(hits, key=lambda h: h[0]):
+        out += [a for a in ar if a not in out]
+    return out
+
+
+def carve_areas(entries: list[dict], written: list[bool]) -> None:
+    """同じ表に「アジア」と「中国」が別の行で並ぶ時、広い方 (アジア) から狭い方 (中国) の範囲を引く。
+    引かないと、地図の同じマスを 2 つの行が取り合う。書き手が有報の定義から書いた範囲 (written) は変えない"""
+    orig = [set(e.get("areas") or []) for e in entries]
+    for i, e in enumerate(entries):
+        if written[i] or not orig[i]:
+            continue
+        inner = set().union(*[o for j, o in enumerate(orig) if j != i and o and o < orig[i]] or [set()])
+        if inner:
+            e["areas"] = [a for a in e["areas"] if a not in inner]
+
+
+def short_profit_name(name: str | None) -> str | None:
+    """事業ごとの利益の呼び名を、棒や表の見出しに出せる短さにする (決まりはここ 1 か所)。
+    有報の表の見出し「セグメント利益又はセグメント損失（コア営業利益）」→ 括弧の中の会社の呼び名「コア営業利益」、
+    「セグメント利益又は損失（△）」→「セグメント損益」、「事業利益（△は損失）」→「事業利益」。当てはまらない名前はそのまま"""
+    if not name:
+        return name
+    t = unicodedata.normalize("NFKC", name).strip()
+    t = re.sub(r"\((?:△|△は損失|△損失|又は損失|または損失|損失)\)", "", t).strip()   # 符号の断り書きは名前ではない
+    loss = lambda x: re.sub(r"^(.+?)(?:又は|または)(?:.*?)損失$", r"\1", x).strip()   # 「事業利益又は事業損失」→「事業利益」
+    m = re.fullmatch(r"(セグメント(?:利益|損益)(?:(?:又は|または)(?:セグメント)?損失)?)\s*\((.+)\)", t)
+    if m:
+        return loss(m.group(2))
+    if re.fullmatch(r"セグメント利益(?:又は|または)(?:セグメント)?損失", t):
+        return "セグメント損益"
+    if t != unicodedata.normalize("NFKC", name).strip():   # 断り書きだけ外した
+        return loss(t)
+    return name
+
+
+def region_name(name: str) -> bool:
+    """事業の名前が地域の呼び名だけで出来ているか (「日本・東アジア」「アジアパシフィック」「欧州事業」)。
+    「国内食料品製造・販売」のように、地域の言葉が事業の名前に付いているだけの物は違う"""
+    t = unicodedata.normalize("NFKC", name or "")
+    u = t
+    for pat, _ in _AREA_PATS:
+        u = re.sub(pat, " ", u)
+    return u != t and not re.sub(r"その他|事業|地域|及び|[・、,/\s()と]", "", u)
+
+
+def regional_basis(names: list[str]) -> bool:
+    """セグメントが地域で切ってある会社か (デンソー、アサヒ GHD など)。地図に載せるかどうかを決める。
+    「その他」は数えない。地域でない事業が 1 つ混じるのは、地域が 3 つ以上ある時だけ認める (丸亀製麺・国内その他・海外事業 は事業別)"""
+    simple = sum(bool(re.fullmatch(r"(日本|国内|海外|北米|米州|米国|欧州|アジア|中国|その他|アジア・オセアニア|東南アジア|オセアニア|中南米|南米|アメリカ|ヨーロッパ)(事業)?", n)) for n in names)
+    if simple >= max(2, len(names) - 1):
+        return True
+    rest = [n for n in names if not re.fullmatch(r"その他(事業|地域)?", unicodedata.normalize("NFKC", n or ""))]
+    reg = sum(region_name(n) for n in rest)
+    return reg >= 2 and (len(rest) == reg or (len(rest) - reg == 1 and reg >= 3))
 
 
 def breakdown_kind(basis: str) -> str:
     """内訳の切り口: region (地域) / customer (顧客) / product (製品・事業) / type (収益の種類・売り方) / other"""
     b = unicodedata.normalize("NFKC", basis or "")
-    if re.search(r"地域|所在地|仕向|国別|国内・海外|国内と海外|エリア", b):
+    if re.search(r"地域|所在地|仕向|国別|国内・海外|国内と海外|(?<!ビジネス)エリア", b):   # 「ビジネスエリア別」(武田) は製品の領域
         return "region"
     if re.search(r"顧客|得意先|相手先|販売先|取引先", b):
         return "customer"
-    if re.search(r"製品|商品|サービス|品目|事業|部門|ブランド|機種|用途|分野", b):
+    if re.search(r"製品|商品|サービス|品目|事業|部門|ブランド|機種|用途|分野|領域|ビジネスエリア", b):
         return "product"
     if re.search(r"種類|収入|収益|チャネル|販路|契約", b):
         return "type"
     return "other"
+
+
+HISTORY_DROPPED: list[str] = []   # 推移の最新年度がいまの事業の表と合わず、推移を出さなかった会社
 
 
 def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
@@ -185,11 +244,10 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
         "netIncome": t.get("netIncome", {}).get("cur"), "netIncomePrior": t.get("netIncome", {}).get("pri"),
     }
     names = [x["name"] for x in f["segments"]]
-    regional = sum(bool(re.fullmatch(r"(日本|国内|海外|北米|米州|米国|欧州|アジア|中国|その他|アジア・オセアニア|東南アジア|オセアニア|中南米|南米|アメリカ|ヨーロッパ)(事業)?", n)) for n in names)
-    res["segmentBasis"] = f.get("segmentBasis") or ("商品の柱" if not multi else "地域別" if regional >= max(2, len(names) - 1) else "事業別")
+    res["segmentBasis"] = f.get("segmentBasis") or ("商品の柱" if not multi else "地域別" if regional_basis(names) else "事業別")
     if multi and f.get("reconciled", {}).get("revenue"):
         res["segmentRevenueName"] = f.get("segmentRevenueName")
-        res["segmentProfitName"] = f.get("segmentProfitName")
+        res["segmentProfitName"] = short_profit_name(f.get("segmentProfitName"))
         notes = []
         if rk == "gross":
             notes.append("この会社は事業ごとの売上を出していないため、大きさは売上総利益 (粗利) で比べている。")
@@ -200,15 +258,23 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
         notes.append("売上の割合は、連結の売上に対する割合。" if f.get("shareBase") == "consolidated" else "売上の割合は、事業の合計に対する割合 (連結の売上とは別の物差し)。")
         if f.get("profitShareBase"):
             notes.append("利益の割合は、連結の利益に対する割合。" if f["profitShareBase"] == "consolidated" else "利益の割合は、事業の利益の合計 (全社費用などの調整の前) に対する割合。")
+        if f.get("profitShareNoOther"):
+            notes.append("「その他」の利益は、子会社からの配当など調整額で消えるものが大半なので、割合を出していない。")
         res["segmentProfitShareBase"] = f.get("profitShareBase")
-        notes.append("事業ごとの金額は有価証券報告書の XBRL から取り、合計が" + ("会社の出している事業の合計" if f["reconciled"]["revenue"] == "segmentTotal" else "連結の数字")
+        notes.append("事業ごとの金額は有価証券報告書の" + ("注記の表から読み取り" if s.get("source") == "text" else " XBRL から取り") + "、合計が"
+                     + ("会社の出している事業の合計" if f["reconciled"]["revenue"] == "segmentTotal" else "連結の数字")
                      + "と合うことを確かめてある。")
         res["segmentShareBase"] = f.get("shareBase")
         res["segmentsNote"] = "".join(notes)
     segs = []
+    other_names = {r["name"] for r in s.get("rows", []) if r.get("role") == "other"}   # 有報が「その他」(報告セグメントに入らない事業) として出している行
     for x in f["segments"]:
+        if x["name"] in other_names and all(x.get(k) is None for k in ("revenue", "revenueTotal", "profit")) and not x.get("business") and not x.get("numbers"):
+            continue   # 有報の「その他」の行に従業員数や設備投資しか無い時 (エプソンなど 7 社) は、画面で空の行になるだけなので出さない。2026-12-24
         e = {k: x[k] for k in ("name", "revenue", "revenuePrior", "revenueShare", "revenueTotal", "revenueTotalPrior", "profit", "profitPrior",
                                "margin", "profitShare", "assets", "depreciation", "capex", "assetIncrease", "rnd", "employees") if x.get(k) is not None}
+        if f.get("profitShareNoOther") and x.get("profit") is not None and x.get("profitShare") is None:
+            e.pop("margin", None)   # 「その他」の利益が配当など調整額で消える物の時は、利益率も出さない (コムシス HD の 68.7% など)
         if x.get("business"):
             e["description"] = x["business"]
         e.update(block(x, f"segments[{x['name']}]", q))
@@ -219,10 +285,18 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
                 e["numbersSrc"] = src
         if x.get("extras"):
             e["extras"] = x["extras"]
+        if x["name"] in other_names:   # 表示側が名前に頼らず「その他」を最後に並べられるように (「その他及び全社」など)
+            e["other"] = True
         if res.get("segmentBasis") == "地域別":   # セグメントが地域の会社 (デンソーなど) は、地図に載せる範囲を付ける
             e["areas"] = x["areas"] if isinstance(x.get("areas"), list) else areas_of(x["name"])
         segs.append(e)
+    if res.get("segmentBasis") == "地域別":
+        carve_areas(segs, [isinstance(x.get("areas"), list) for x in f["segments"]])
     res["segments"] = segs
+    tot_share = sum(x.get("revenueShare") or 0 for x in segs)
+    if res.get("segmentShareBase") == "consolidated" and tot_share > 100.3:
+        # 調整額 (セグメント間の取引の消去など) がマイナスの会社は、事業の割合を足すと 100% を超える (イオン 100.5%。2026-12-24)
+        res["segmentsNote"] += "調整額 (セグメント間の取引の消去など) がマイナスなので、事業の割合を足すと 100% を少し超える。"
     if f.get("company"):
         res["company"] = block(f["company"], "company", q)
     if f.get("drivers"):
@@ -240,12 +314,18 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
                 e["amountPrior"] = int(round(it["amountPrior"] * u))
             if it.get("note"):
                 e["note"] = it["note"]
+            if it.get("remainder"):
+                e["remainder"] = True   # 金額は機械が 連結の売上 − ほかの項目 で入れた (有報の表には無い行)
             items.append(e)
         kind = breakdown_kind(b["basis"])
         if kind == "region":
             for e, it in zip(items, b["items"]):   # 書き手が有報の定義から書いた areas があればそれを使う (会社独自の区分)
                 e["areas"] = it["areas"] if isinstance(it.get("areas"), list) else areas_of(e["label"])
+            carve_areas(items, [isinstance(it.get("areas"), list) for it in b["items"]])
         bd = {"basis": b["basis"], "kind": kind, "items": items, "note": "金額は有価証券報告書の表のまま。合計が連結の売上と合うことを確かめてある。"}
+        neg = sum(it["amount"] for it in b["items"] if it["amount"] < 0)
+        if tot and -neg / tot >= 0.005:   # セグメント間の消去などマイナスの行が大きい内訳は、ほかの行の割合を足すと 100% を超える (三井金属 117.7%)
+            bd["note"] += "マイナスの行 (セグメント間の売上の消去など) があるので、ほかの行の割合は足すと 100% を超える (割合は連結の売上に対する大きさ)。"
         if b.get("lead"):
             bd["lead"] = True
         bds.append(bd)
@@ -278,9 +358,17 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
                 break
             run.append(h)
         run.reverse()
+        # 推移の最新年度が、いまの事業の表と同じ物か (事業の名前と合計)。食い違う時は推移ごと出さない
+        # (道具の版が違う・有報を取り違えた、など。三菱UFJ で最大の 2 事業が抜けていたのを表示側が見つけた)
+        cur = {x["name"]: x.get("revenue") for x in f["segments"] if x.get("revenue") is not None}
+        last_items = {i["name"]: i.get("revenue") for i in last.get("items", [])}
+        tot_c, tot_h = sum(cur.values()), sum(v or 0 for v in last_items.values())
+        if run and (last.get("periodEnd") != pack["periodEnd"] or set(cur) != set(last_items) or not tot_c or abs(tot_h / tot_c - 1) > 0.02):
+            HISTORY_DROPPED.append(pack["code"])
+            run = []
         if len(run) >= 2:
             res["segmentHistory"] = [{"fy": h["fy"], "periodEnd": h["periodEnd"], "items": h["items"]} for h in run]
-            res["segmentHistoryNote"] = f"大きさは{last.get('sizeName')}、利益は{f.get('segmentProfitName') or last.get('profitBasis') or 'セグメント利益'}。各年度の有価証券報告書の数字で、事業の区分が変わった年は名前がつながらない。"
+            res["segmentHistoryNote"] = f"大きさは{last.get('sizeName')}、利益は{short_profit_name(f.get('segmentProfitName')) or last.get('profitBasis') or 'セグメント利益'}。各年度の有価証券報告書の数字で、事業の区分が変わった年は名前がつながらない。"
     return clean(res), {"code": pack["code"], "docId": pack["docId"], "quotes": q.items}
 
 
@@ -305,6 +393,8 @@ def main() -> int:
         n += 1
     if sizes:
         print(f"{n} 社 → {SITE} (1 社 平均 {sum(sizes) / len(sizes) / 1024:.1f} KB・最大 {max(sizes) / 1024:.1f} KB)")
+    if HISTORY_DROPPED:
+        print(f"事業ごとの推移を出さなかった会社 (最新年度がいまの事業の表と合わない): {' '.join(HISTORY_DROPPED)}")
     return 0
 
 

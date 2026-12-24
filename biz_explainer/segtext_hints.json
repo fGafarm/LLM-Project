@@ -1,0 +1,61 @@
+{
+  "6301": {
+    "block": "NotesToConsolidatedFinancialStatementsUSGAAPTextBlock",
+    "after": "【事業の種類別セグメント情報】",
+    "until": "セグメント別利益の合計額と税引前当期純利益との調整",
+    "rows": {"rev": "(1) 外部顧客に対する売上高", "revInter": "(2) セグメント間の内部売上高", "profit": "セグメント利益"},
+    "names": {"建設機械・車両": "建設機械・車両", "リテールファイナンス": "リテールファイナンス", "産業機械他": "産業機械他"}
+  },
+  "7751": {
+    "block": "NotesToConsolidatedFinancialStatementsUSGAAPTextBlock",
+    "after": "におけるセグメント情報は以下のとおりであります",
+    "until": "最高業務意思決定者",
+    "rows": {"rev": "外部顧客向け", "revInter": "セグメント間取引", "profit": "営業利益"},
+    "labels": {"rev": "外部顧客向けの売上高", "revInter": "セグメント間取引の売上高"},
+    "names": {"プリンティング": "プリンティングビジネスユニット", "メディカル": "メディカルビジネスユニット", "イメージング": "イメージングビジネスユニット", "インダストリアル": "インダストリアルビジネスユニット", "その他及び全社": "その他及び全社"},
+    "other": ["その他及び全社"],
+    "adj": ["消去"]
+  },
+  "6645": {
+    "block": "NotesToConsolidatedFinancialStatementsUSGAAPTextBlock",
+    "after": "【オペレーティング・セグメント情報】",
+    "rows": {"rev": "① 外部顧客に対する売上高", "revInter": "② セグメント間の内部売上高", "profit": "セグメント利益"},
+    "names": {"IAB": "インダストリアルオートメーションビジネス", "HCB": "ヘルスケアビジネス", "SSB": "ソーシアルシステムズ・ソリューション＆サービス・ビジネス", "DSB": "データソリューションビジネス"},
+    "adj": ["消去調整他"]
+  },
+  "8604": {
+    "block": "NotesToConsolidatedFinancialStatementsUSGAAPTextBlock",
+    "after": "［事業別セグメント］",
+    "until": "次の表は、その他の欄の税引前当期純利益",
+    "rows": {"revTotal": "収益合計（金融費用控除後）", "profit": "税引前当期純利益"},
+    "names": {"ウェルス・マネジメント部門": "ウェルス・マネジメント部門", "インベストメント・マネジメント部門": "インベストメント・マネジメント部門", "ホールセール部門": "ホールセール部門", "バンキング部門": "バンキング部門", "その他（消去分を含む）": "その他（消去分を含む）"},
+    "other": ["その他（消去分を含む）"]
+  },
+  "8591": {
+    "block": "NotesToConsolidatedFinancialStatementsUSGAAPTextBlock",
+    "after": "前連結会計年度および当連結会計年度のセグメント情報は以下のとおりです",
+    "until": "前連結会計年度末および当連結会計年度末現在のセグメント情報は以下のとおりです",
+    "rows": {"revTotal": "セグメント収益（合計）", "profit": "セグメント利益"},
+    "labels": {"revTotal": "セグメント収益"},
+    "names": {"法人営業・メンテナンスリース": "法人営業・メンテナンスリース", "不動産": "不動産", "事業投資・コンセッション": "事業投資・コンセッション", "環境エネルギー": "環境エネルギー", "保険": "保険", "銀行・クレジット": "銀行・クレジット", "輸送機器": "輸送機器", "ORIXUSA": "ORIX USA", "ORIXEurope": "ORIX Europe", "アジア・豪州": "アジア・豪州"}
+  },
+  "7752": {
+    "block": "NotesSegmentInformationConsolidatedFinancialStatementsIFRSTextBlock",
+    "after": "事業の種類別セグメント情報",
+    "until": "地域別情報",
+    "rows": {"rev": "外部顧客向けの売上高", "revInter": "セグメント間の売上高", "profit": "セグメント損益"},
+    "names": {"デジタルサービス": "デジタルサービス", "デジタルプロダクツ": "デジタルプロダクツ", "グラフィックコミュニケーションズ": "グラフィックコミュニケーションズ", "インダストリアルソリューションズ": "インダストリアルソリューションズ"},
+    "other": ["その他"],
+    "adj": ["消去又は全社"]
+  },
+  "4901": {
+    "block": "NotesToConsolidatedFinancialStatementsUSGAAPTextBlock",
+    "layout": "rows",
+    "after": "a\\. セグメント損益",
+    "until": "b\\. 総資産",
+    "rows": {"rev": "売上高 計", "profit": "営業利益 計"},
+    "labels": {"rev": "売上高", "profit": "営業利益"},
+    "adjRows": {"profit": "全社費用等"},
+    "consRows": {"profit": "連結営業利益"}
+  }
+}
