@@ -116,7 +116,7 @@ _AREA_PATS = [   # 上から順に当て、当たった言葉は消してから�
     (r"海外|日本以外|日本を除く(全|地域)", [a for a in _ALL_AREAS if a != "JP"]),
     (r"EMEA|欧州・?中東・?アフリカ|欧阿中東", ["EU", "MEA"]),
     (r"(?<![東南西])アジア・?パシフィック|(?<![東南西])アジア太平洋|(?<![東南西])アジア・?オセアニア|(?<![東南西])アジア・?大洋州|APAC", ["CN", "SEA", "EA", "IN", "OCE"]),   # 「東南アジア・オセアニア」は東南アジアとオセアニアだけ
-    (r"北中南米|中北南米|北南米|米州|米大陸|南北アメリカ|アメリカス|アメリカズ|Americas", ["NA", "LATAM"]),
+    (r"北・?中・?南米|北・南米|中北南米|北南米|米州|米大陸|南北アメリカ|アメリカス|アメリカズ|Americas", ["NA", "LATAM"]),   # 中黒入りの「北・中南米」(ミマキエンジニアリングのセグメント名。2026-12-25)
     (r"欧米|米欧", ["EU", "NA"]),
     (r"東南アジア|ASEAN|アセアン|タイ|インドネシア|ベトナム|シンガポール|マレーシア|フィリピン|カンボジア|ラオス|ミャンマー|ブルネイ", ["SEA"]),
     (r"南アジア|南西アジア|インド", ["IN"]),
@@ -346,7 +346,9 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
         res["breakdowns"] = bds
     lk = pack.get("links") or {}
     links = {}
-    if lk.get("customers"):
+    # 主な相手先が個人の氏名で出ている会社は、相手先の一覧を出さない (ＦＰＧ。金額と割合は書き手が名前なしで本文に書く)。
+    # 見直しで分かった時は out に omitCustomerLinks (理由) を書く。2026-12-25
+    if lk.get("customers") and not f.get("omitCustomerLinks"):
         links["customers"] = [{"ticker": x.get("ticker"), "name": x["name"], "amount": x["amount"], "share": x["share"], "segment": x.get("segment")} for x in lk["customers"]]
     if lk.get("sellers"):
         links["sellers"] = [{"ticker": x["seller"], "name": x["sellerName"], "amount": x["amount"], "share": x["share"], "fy": int(x["periodEnd"][:4]), "periodEnd": x["periodEnd"]}

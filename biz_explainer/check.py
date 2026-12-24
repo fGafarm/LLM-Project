@@ -763,7 +763,9 @@ def final_shape(pack: dict, out: dict) -> dict:
         "code": pack["code"], "name": pack["name"], "fy": int(pack["periodEnd"][:4]), "periodEnd": pack["periodEnd"],
         "docId": pack["docId"], "written": datetime.date.today().isoformat(),
         "source": "有価証券報告書 (事業の内容・経営方針・経営者による分析・セグメント情報・収益の分解)"
-                  + ("・決算説明資料" if any("slides" in (t.get("tags") or []) for t in pack["texts"]) else ""),
+                  # 束に決算説明資料が入っていても、説明に 1 つも使っていない会社がある (アキレスは有報より後の期の資料で、中身も読み取れない)。
+                  # 見直しで確かめた時は out に slidesUnused (理由) を書き、出典に資料の名前を出さない。2026-12-25
+                  + ("・決算説明資料" if any("slides" in (t.get("tags") or []) for t in pack["texts"]) and not out.get("slidesUnused") else ""),
         "headline": out["headline"].strip(), "summary": out["summary"].strip(),
         "revenueName": pack["revenueName"],
         "segmentRevenueName": s.get("labels", {}).get(rk) or (P.SEG_LABEL.get(rk) if rk else None),
@@ -784,6 +786,8 @@ def final_shape(pack: dict, out: dict) -> dict:
         res["breakdowns"] = [out["breakdown"]]
     if pack.get("peers"):
         res["peers"] = pack["peers"]
+    if out.get("omitCustomerLinks"):   # 主な相手先が個人の氏名の会社は、相手先の一覧を出さない (export.py が見る)。2026-12-25
+        res["omitCustomerLinks"] = True
     return {k: v for k, v in res.items() if v is not None}
 
 
