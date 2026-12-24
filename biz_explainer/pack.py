@@ -1058,7 +1058,7 @@ def facts_text(pack: dict) -> str:
             for r in s["rows"] if r["role"] == "seg" for k, v in (r.get("extra") or {}).items())
         if own_seg_profit and BASIS_BY_TAG.get(s.get("tags", {}).get("profit")):
             profit_label = BASIS_BY_TAG[s["tags"]["profit"]]
-            L.append(f"- 表の「{profit_label}」は、会社が別に出している「セグメント利益」とは額が違う (持分法の損益などの入れ方が違う)。"
+            L.append(f"- 表の「{profit_label}」は、会社が別に出している「セグメント利益」とは額が違う (何を含めるかが違う。違いの中身は注記で確かめること)。"
                      "会社の言うセグメント利益は下の「セグメントのほかの項目」にある")
         if rk == "gross":
             L.append("- この会社はセグメントごとの売上を出していない。大きさは売上総利益 (粗利) で比べる。表の「売上の割合」は売上総利益の割合、「利益率」は出していない")
