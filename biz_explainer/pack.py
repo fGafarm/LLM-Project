@@ -41,6 +41,7 @@ XLINK = "{http://www.w3.org/1999/xlink}"
 XSI_NIL = "{http://www.w3.org/2001/XMLSchema-instance}nil"
 
 # セグメントの表の項目 → タグ (先に書いたものを優先)
+MERGE_RENAMED = True   # build_segments: 名前を変えた事業の旧名・新名の 2 行を 1 行に (2026-12-24)
 SEG_TAGS = {
     "revExt": ["RevenuesFromExternalCustomers", "RevenueFromExternalCustomersIFRS", "SalesToExternalCustomersIFRS",
                "RevenueFromExternalCustomers2IFRS"],
@@ -408,6 +409,9 @@ def member_role(mem: str, label: str) -> str:
         return "total"
     if re.search(r"調整|消去|全社|配賦不能|^本社管理", lb):   # 「本社管理等」(三井住友FG) は事業でなく、本社の勘定と消去
         return "adj"
+    # 「非継続事業への振替」(THK) は、各事業の数字から非継続事業の分を除いて連結に合わせる行。事業ではない (2026-12-24)
+    if "TransferToDiscontinued" in mem or re.match(r"非継続事業", lb):
+        return "adj"
     if re.fullmatch(r"その他(の事業|事業|の?セグメント)?", lb):
         return "other"
     if re.search(r"[ぁ-んァ-ヶ一-龥]", lb):
@@ -463,6 +467,12 @@ def build_segments(p: dict, cons: dict) -> dict:
             v = p["seg"][mem].get(t)
             if v and "cur" in v:
                 row[key] = dict(v)
+        if "revTotal" in row and "revExt" in row and "revInter" in row:
+            # 合計のタグが外部顧客への売上と同じ物 (収益の分解の表の RevenueFromContractsWithCustomers など) を拾うと、
+            # セグメント間の売上があるのに「セグメント間を含む」が外部顧客への売上と同じになる (6349 小森。2026-12-25)
+            tot, ext, inter = row["revTotal"].get("cur"), row["revExt"].get("cur"), row["revInter"].get("cur")
+            if None not in (tot, ext, inter) and inter and abs(tot - (ext + inter)) > max(1e6, abs(inter) * 0.5):
+                del row["revTotal"]
         if "revTotal" not in row and "revExt" in row and "revInter" in row:
             row["revTotal"] = {per: row["revExt"][per] + row["revInter"].get(per, 0) for per in row["revExt"]}
         extra = {}
@@ -509,6 +519,31 @@ def build_segments(p: dict, cons: dict) -> dict:
             if r.get("extra"):
                 cand[0]["extra"] = {**r["extra"], **cand[0].get("extra", {})}
             rows.remove(r)
+    # 呼び名の片方がもう片方を末尾に含む 2 行 (会社が事業の名前を変えた後も、数字に旧名のメンバーを使い続けている。クオールの
+    # 「保険薬局事業」(数字) と「薬局事業」(従業員数だけ))。片方に売上も利益も無く、候補が 1 つで項目が重ならない時だけ 1 行に。
+    # 名前は有報の文章に多く出る方 (今の呼び名)。2026-12-24
+    if MERGE_RENAMED:
+        body = "".join(v for v in p.get("texts", {}).values() if isinstance(v, str))
+        for r in [x for x in rows if x["role"] == "seg" and not any(k in x for k in main_keys)]:
+            br = base(r["name"])
+            # 「建築事業及び土木事業」のような、2 つ以上の事業をまとめた行 (従業員数をまとめて出す) は別の話なので触らない
+            joint = lambda n: re.search(r"及び|および|並びに|[・、,，&＆/／]", n)
+            # 両方が「〜事業」の呼び名の時だけ (「◯◯グループ日本」のような地域の内訳の行・「自動車電池国内」を巻き込まない)
+            if len(br) < 2 or joint(r["name"]) or not r["name"].endswith("事業"):
+                continue
+            cand = [x for x in rows if x is not r and x["role"] == "seg" and any(k in x for k in main_keys) and len(base(x["name"])) >= 2
+                    and x["name"].endswith("事業") and not joint(x["name"]) and base(x["name"]) != br
+                    and (base(x["name"]).endswith(br) or br.endswith(base(x["name"])))]
+            if len(cand) == 1 and not any(k in cand[0] for k in r if k not in ("member", "name", "role", "extra")):
+                c = cand[0]
+                c.update({k: v for k, v in r.items() if k not in ("member", "name", "role", "extra")})
+                if r.get("extra"):
+                    c["extra"] = {**r["extra"], **c.get("extra", {})}
+                # 短い名前は長い名前の中にも出るので、長い名前の中の分を引いて数える
+                long_, short_ = (c["name"], r["name"]) if len(c["name"]) > len(r["name"]) else (r["name"], c["name"])
+                n_long, n_short = body.count(long_), body.count(short_) - body.count(long_)
+                c["name"] = short_ if n_short > n_long else long_
+                rows.remove(r)
     out = {"rows": rows, "tags": chosen, "labels": {k: re.sub(r"\s+", "", p["lab"].get(t, "")) for k, t in chosen.items() if p["lab"].get(t)}}
     segs = [r for r in rows if r["role"] == "seg"]
     # 売上がセグメントごとに無く、売上総利益で出している会社 (総合商社など) は、売上総利益を大きさの物差しにする

@@ -118,13 +118,13 @@ _AREA_PATS = [   # 上から順に当て、当たった言葉は消してから�
     (r"(?<![東南西])アジア・?パシフィック|(?<![東南西])アジア太平洋|(?<![東南西])アジア・?オセアニア|(?<![東南西])アジア・?大洋州|APAC", ["CN", "SEA", "EA", "IN", "OCE"]),   # 「東南アジア・オセアニア」は東南アジアとオセアニアだけ
     (r"北中南米|中北南米|北南米|米州|米大陸|南北アメリカ|アメリカス|アメリカズ|Americas", ["NA", "LATAM"]),
     (r"欧米|米欧", ["EU", "NA"]),
-    (r"東南アジア|ASEAN|アセアン|タイ|インドネシア|ベトナム|シンガポール|マレーシア|フィリピン", ["SEA"]),
+    (r"東南アジア|ASEAN|アセアン|タイ|インドネシア|ベトナム|シンガポール|マレーシア|フィリピン|カンボジア|ラオス|ミャンマー|ブルネイ", ["SEA"]),
     (r"南アジア|南西アジア|インド", ["IN"]),
     (r"東アジア", ["CN", "EA"]),
     (r"グレーターチャイナ|中華圏|中華人民共和国|中国|香港", ["CN"]),   # 「中華人民共和国」は「中国」の字を含まない (セイコーエプソン)
     (r"韓国|台湾", ["EA"]),
     (r"オセアニア|大洋州|豪州|オーストラリア|ニュージーランド", ["OCE"]),
-    (r"中近東|中東|アフリカ", ["MEA"]),
+    (r"中近東|中東|アフリカ|アラブ首長国連邦|サウジアラビア|ドバイ|UAE", ["MEA"]),   # 中東の国の名前の行 (霞ヶ関キャピタルのアラブ首長国連邦。2026-12-24)
     (r"中南米|南米|ラテンアメリカ|ブラジル", ["LATAM"]),
     (r"北中米|北米|米国|アメリカ|カナダ|メキシコ|USA|U\.S\.", ["NA"]),   # 「北中米」は南米を含まないので、中南米のマスは塗らない (メキシコと同じ扱い)
     (r"欧州|ヨーロッパ|英国|イギリス|ドイツ|フランス|イタリア|オランダ|スイス|EU|Europe", ["EU"]),   # 「ロシア/CIS」は 10 マスのどれでもないので当てない (欧州に当てると「欧州およびカナダ」のマスを奪う。武田)
@@ -145,7 +145,11 @@ def areas_of(label: str) -> list[str]:
         m = re.match(r"(.+?)(を除く|以外の)(.+)", t)   # 「日本を除くアジア」
         if m:
             excl, t = _scan(m.group(1)), m.group(3)
-    return [a for a in _scan(t) if a not in excl]
+    base = _scan(t)
+    kept = [a for a in base if a not in excl]
+    # 引くと何も残らない時は、除いた国と同じマスに残りの国がいる (「北米 (米国除く)」のカナダ・メキシコ)。
+    # 空にすると地図から金額が消えるので、マスはそのまま (マツダ 6,610億円・三菱製鋼。2026-12-24)
+    return kept if kept or not base else base
 
 
 def _scan(t: str) -> list[str]:
@@ -258,6 +262,10 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
             notes.append("売上は外部の顧客への売上。利益率は、事業どうしの取引を含む売上で割った値。")
         if f["reconciled"]["revenue"] == "segmentTotal" or f["reconciled"].get("profit") == "segmentTotal":
             notes.append("事業ごとの数字は会社の管理上の数字で、損益計算書の数字とは別。")
+        # 「非継続事業への振替」の行がある会社 (THK) は、事業ごとの数字が非継続事業の分を含み、連結の数字はその分を除いた物 (2026-12-24)
+        disc = any(r.get("role") == "adj" and str(r.get("name", "")).startswith("非継続事業") for r in s.get("rows", []))
+        if disc:
+            notes.append("事業ごとの数字は非継続事業 (やめる・譲る事業) の分を含む。連結の数字はその分を除いた物なので、事業の合計は連結の売上より大きい。")
         notes.append("売上の割合は、連結の売上に対する割合。" if f.get("shareBase") == "consolidated" else "売上の割合は、事業の合計に対する割合 (連結の売上とは別の物差し)。")
         if f.get("profitShareBase"):
             notes.append("利益の割合は、連結の利益に対する割合。" if f["profitShareBase"] == "consolidated" else "利益の割合は、事業の利益の合計 (全社費用などの調整の前) に対する割合。")
@@ -267,6 +275,8 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
         notes.append("事業ごとの金額は有価証券報告書の" + ("注記の表から読み取り" if s.get("source") == "text" else " XBRL から取り") + "、合計が"
                      + ("会社の出している事業の合計" if f["reconciled"]["revenue"] == "segmentTotal" else "連結の数字")
                      + "と合うことを確かめてある。")
+        if disc:   # 事業の合計は連結より大きいので「合計が連結と合う」とは言えない。非継続事業の分の調整を足して合う
+            notes[-1] = notes[-1].replace("、合計が連結の数字と合うことを確かめてある。", "、非継続事業の分などの調整を足すと連結の数字と合うことを確かめてある。")
         res["segmentShareBase"] = f.get("shareBase")
         res["segmentsNote"] = "".join(notes)
     segs = []
@@ -379,12 +389,21 @@ def spaced_names(site: dict, code: str) -> dict[str, str]:
     """XBRL の事業の名前は空白が抜けることがある (カネカ「QualityofLifeSolutionsUnit」)。
     束の本文に空白入りの同じ綴りが 1 通りだけある時は、表示の名前をそちらにする (事業の表と推移の名前だけ)。"""
     names = [s["name"] for s in site.get("segments", []) if re.fullmatch(r"[A-Za-z]+", s.get("name") or "")]
-    if not names:
+    # 英字の後ろに「事業」などの和文が付く名前 (ウシオ「IndustrialProcess事業」) は、
+    # 英字の小文字→大文字の境目 (Industrial|Process) にだけ空白を許す (2026-12-24。どこにでも許すと「F M 事業等」になる)
+    camel = [s["name"] for s in site.get("segments", []) if re.fullmatch(r"[A-Za-z]*[a-z][A-Z][A-Za-z]*[^\x00-\x7f]+", s.get("name") or "")]
+    if not names and not camel:
         return {}
     txt = (P.IN / f"{code}.txt").read_text(encoding="utf-8")
     out = {}
     for n in names:
         found = {m.group(0) for m in re.finditer(r" ?".join(map(re.escape, n)), txt) if " " in m.group(0)}
+        if len(found) == 1:
+            out[n] = found.pop()
+    for n in camel:
+        pat = re.sub(r"(?<=[a-z])(?=[A-Z])", "\x00", n)
+        pat = r" ?".join(re.escape(part) for part in pat.split("\x00"))
+        found = {m.group(0) for m in re.finditer(pat, txt) if " " in m.group(0)}
         if len(found) == 1:
             out[n] = found.pop()
     for s in site.get("segments", []):

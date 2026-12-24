@@ -750,7 +750,9 @@ def final_shape(pack: dict, out: dict) -> dict:
                             and not (pbase_kind == "consolidated_ex_other" and r["role"] == "other") else None})
             num.update({"revenueTotalPrior": g("revTotal", "pri") if rk != "revTotal" else None, "assets": g("assets"), "depreciation": abs(g("dep")) if g("dep") is not None else None,   # 減価償却費をマイナスで出す会社がある (日立建機は事業で符号が違う)
                         
-                        "capex": g("capex"), "assetIncrease": g("assetAdd"), "rnd": g("rnd"), "employees": g("employees")})
+                        # 会社が XBRL で「設備投資等の概要」の事業別に付けた数字が、事業の設備投資の全額でない会社がある
+                        # (愛三工業は主力製品の分だけ)。見直しで分かった時は out に omitSegmentCapex (理由) を書き、事業の設備投資を出さない。2026-12-24
+                        "capex": None if out.get("omitSegmentCapex") else g("capex"), "assetIncrease": g("assetAdd"), "rnd": g("rnd"), "employees": g("employees")})
             e.update({k: v for k, v in num.items() if v is not None})
         for k in ("business", "products", "customers", "position", "strengths", "numbers", "numbersQuotes", "areas"):
             if w.get(k):
