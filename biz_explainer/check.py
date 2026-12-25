@@ -122,6 +122,8 @@ def parse_phrase(m: re.Match) -> dict | None:
     value = 0.0
     for n, u in parts:
         value += float(n.replace(",", "")) * UNIT[u]
+    if not math.isfinite(value) or value > 1e30:   # 図の文字化けなどで数百桁の数字の列が来た時は数字として扱わない
+        return None
     last_n, last_u = parts[-1]
     dec = len(last_n.split(".")[1]) if "." in last_n else 0
     prec = UNIT[last_u] * 10 ** (-dec)
@@ -164,6 +166,9 @@ def phrases(s: str) -> list[dict]:
         if not m:
             break
         ph = parse_phrase(m)
+        if ph is None:
+            pos = m.end()
+            continue
         ph["suffix"] = s[ph["end"]:ph["end"] + 4]
         ph["prefix"] = s[max(0, m.start() - 3):m.start()]
         out.append(ph)
@@ -270,6 +275,8 @@ def eval_formula(formula: str, src: Source) -> tuple[float | None, list[str]]:
         ph = parse_phrase(m)
         if m.start() < pos:
             continue
+        if ph is None:
+            return None, errs + [f"式の中の数字が大きすぎる ({formula})"]
         gap = f[pos:m.start()]
         expr += re.sub(r"[^+\-*/()×÷−]", "", gap)
         suffix = f[ph["end"]:ph["end"] + 2]
