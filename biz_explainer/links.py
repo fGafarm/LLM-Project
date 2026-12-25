@@ -43,7 +43,31 @@ def parse_company(pack: dict) -> list[dict]:
     rows = []
     started = False
     mode = None   # 1 つの見出しの下に前期と当期の表が並ぶ会社がある (並ぶ順は会社による)。行ごとにどちらの表かを覚える
+    side = None   # 前期と当期が 1 つの表の列として横に並ぶ会社 ("pc" = 前期が左・"cp" = 当期が左)。
+    #               2 列目をそのまま取ると前期の金額を当期の売上で割ってしまう (5027 の Google 9,237 は前期の金額。2026-12-26)
     for line in chunk.split("\n"):
+        if "|" in line and side is None:
+            pp = re.search(r"前(連結会計年度|事業年度|期)", line)
+            cc = re.search(r"当(連結会計年度|事業年度|期)", line)
+            if pp and cc:
+                side = "pc" if pp.start() < cc.start() else "cp"
+                continue
+        if side and "|" in line:
+            cells = [c.strip() for c in line.split("|") if c.strip()]
+            if len(cells) < 2:
+                continue
+            started = True
+            name = cells[0]
+            vals = [unicodedata.normalize("NFKC", c).replace(",", "") for c in cells[1:]]
+            vals = [v for v in vals if re.fullmatch(r"\d+|[－―\-‐—ー]", v)]   # 割合 (13.95 など) の列は数えない
+            if NOT_NAME.search(name) or len(vals) != 2:
+                continue
+            amt = vals[1] if side == "pc" else vals[0]
+            if not re.fullmatch(r"\d{2,}", amt):
+                continue   # 当期は「－」(主な顧客ではなくなった)
+            seg = next((c for c in cells[1:] if not re.fullmatch(r"[\d,.%－―\-‐—ー]+", unicodedata.normalize("NFKC", c).replace(",", ""))), None)
+            rows.append({"name": name, "raw": int(amt), "mode": "cur", "segment": seg})
+            continue
         if re.match(r"\s*[（(]?注", line) and "|" not in line:
             continue   # 表の下の注。前期の表の注の後ろに当期の表が続くことがあるので、ここでは止めない
         if STOP.search(line) and (started or "【" in line):
@@ -65,6 +89,16 @@ def parse_company(pack: dict) -> list[dict]:
             continue
         rows.append({"name": name, "raw": int(amt), "mode": mode,
                      "segment": cells[2] if len(cells) > 2 and not re.fullmatch(r"[\d,.%]+", cells[2]) else None})
+    if side:   # 名前の欄が空で、セグメント名だけが左に来た行は、上の行の相手先の別のセグメントの分 (7296 の本田技研工業の「四輪事業」)
+        segs = {r["segment"] for r in rows if r["segment"]}
+        merged = []
+        for r in rows:
+            if merged and r["segment"] is None and r["name"] in segs:
+                merged[-1]["raw"] += r["raw"]
+                merged[-1]["segment"] = "、".join(x for x in (merged[-1]["segment"], r["name"]) if x)
+                continue
+            merged.append(r)
+        rows = merged
     if any(r["mode"] == "cur" for r in rows):
         rows = [r for r in rows if r["mode"] == "cur"]
     elif any(r["mode"] is None for r in rows):
