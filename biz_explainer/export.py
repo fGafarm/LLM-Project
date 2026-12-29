@@ -246,6 +246,30 @@ def period_months(pack: dict) -> int | None:
     return None if 350 <= days <= 380 else max(1, round(days / 30.44))
 
 
+_ODD_MONTHS = re.compile(r"([0-9０-９]{1,2}(?:[.．][0-9０-９])?)\s*(?:ヶ|か|カ|ケ|ヵ|箇)月")
+_PRIOR_WORD = re.compile(r"前(?:連結)?(?:会計|事業)年度|前期|前年")
+
+
+def prior_period_months(pack: dict) -> int | float | None:
+    """前期だけが変則決算 (決算期の変更で 7 か月など) の時に、その月数を返す。当期は 12 か月なので period_months では分からない。
+    有報の「経営者による分析」の 1 文に「変則決算」(または「◯ヶ月決算」) と前期を指す言葉があり、子会社の話でない時だけ拾う。
+    多摩川 HD 7 か月・ツルハ 9.5 か月・ダイフク 9 か月・岡野バルブ 10 か月・PCI 6 か月・TENTIAL 7 か月など。
+    明治 HD の「一部連結子会社の決算期変更による15カ月」は会社の前期が 12 か月なので拾わない。2026-12-30"""
+    for t in pack.get("texts") or []:
+        if not isinstance(t, dict) or "経営者" not in (t.get("title") or ""):
+            continue
+        for sent in re.split(r"。", t.get("text") or ""):
+            if "子会社" in sent or not _PRIOR_WORD.search(sent):
+                continue
+            if "変則決算" not in sent and not re.search(r"(?:ヶ|か|カ|ケ|ヵ|箇)月決算", sent):
+                continue
+            m = _ODD_MONTHS.search(sent)
+            if m:
+                n = float(m.group(1).translate(str.maketrans("０１２３４５６７８９．", "0123456789.")))
+                if n != 12:
+                    return int(n) if n == int(n) else n
+    return None
+
 def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
     q = Quotes(pack)
     s = pack["segments"]
@@ -263,8 +287,10 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
         "netIncome": t.get("netIncome", {}).get("cur"), "netIncomePrior": t.get("netIncome", {}).get("pri"),
     }
     odd = period_months(pack)
+    podd = None if odd else prior_period_months(pack)
     if odd:
         res["periodMonths"] = odd
+    if odd or podd:
         for k in ("revenuePrior", "operatingIncomePrior", "ordinaryIncomePrior", "netIncomePrior"):
             res.pop(k, None)
     names = [x["name"] for x in f["segments"]]
@@ -303,7 +329,7 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
             continue   # 有報の「その他」の行に従業員数や設備投資しか無い時 (エプソンなど 7 社) は、画面で空の行になるだけなので出さない。2026-12-24
         e = {k: x[k] for k in ("name", "revenue", "revenuePrior", "revenueShare", "revenueTotal", "revenueTotalPrior", "profit", "profitPrior",
                                "margin", "profitShare", "assets", "depreciation", "capex", "assetIncrease", "rnd", "employees") if x.get(k) is not None}
-        if odd:
+        if odd or podd:
             for k in ("revenuePrior", "revenueTotalPrior", "profitPrior"):
                 e.pop(k, None)
         if f.get("profitShareNoOther") and x.get("profit") is not None and x.get("profitShare") is None:
@@ -332,6 +358,8 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
         res["segmentsNote"] += "調整額 (セグメント間の取引の消去など) がマイナスなので、事業の割合を足すと 100% を少し超える。"
     if odd:
         res["segmentsNote"] = res.get("segmentsNote", "") + f"当期は{odd}か月の決算なので、前期との増減は出していない。"
+    if podd:
+        res["segmentsNote"] = res.get("segmentsNote", "") + f"前期は{podd}か月の決算なので、前期との増減は出していない。"
     if f.get("company"):
         res["company"] = block(f["company"], "company", q)
     if f.get("drivers"):
@@ -345,7 +373,7 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
         items = []
         for it in b["items"]:
             e = {"label": it["label"], "amount": int(round(it["amount"] * u)), "share": round(it["amount"] / tot * 100, 1) if tot else None}
-            if it.get("amountPrior") is not None and not odd:
+            if it.get("amountPrior") is not None and not (odd or podd):
                 e["amountPrior"] = int(round(it["amountPrior"] * u))
             if it.get("note"):
                 e["note"] = it["note"]
