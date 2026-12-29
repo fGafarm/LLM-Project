@@ -23,6 +23,9 @@ HEAD = re.compile(r"主要な顧客(ごと|毎)の情報|主要な顧客に関�
 STOP = re.compile(r"^【|報告セグメントごとの|減損損失|のれん|^[（(]?\d+[)）]?\s*(主要な)?地域|^[（(]?(注|のれん)")
 NOT_NAME = re.compile(r"^[\d,.\s]+$|売上債権|移転される|顧客との契約|^個人$|会計年度|事業年度|税引前|当期末残高|当期償却額|減損損失|のれん|未償却残高|顧客の名称|相手先|氏名|^計$|合計|外部顧客|売上高|売上収益|営業収益|経常収益|^(日本|国内|海外|アジア|ヨーロッパ|アメリカ|欧州|北米|米州|中国|米国|中南米|オセアニア|アフリカ|中東)(地域)?$|その他|^―$|^-$|該当|ありません|省略")
 UNITS = (("百万円", 10**6), ("千円", 10**3), ("円", 1))
+# 名前が同じだけで、同じ会社だと束から確かめられない組 (売り手の証券コード, 相手の名前を norm_name に通した物)。
+# 上場会社に結び付けない。阿波製紙の主な顧客「株式会社サンコー」は、プレス部品の 6964 サンコーの束に紙の仕入れの記述が無い。2026-12-29
+NOT_SAME = {("3896", "サンコー")}
 
 
 def norm_name(n: str) -> str:
@@ -140,7 +143,7 @@ def main() -> int:
         sellers[pack["code"]] = []
         for r in rows:
             key = norm_name(r["name"])
-            tick = by_name.get(key)
+            tick = None if (pack["code"], key) in NOT_SAME else by_name.get(key)
             named[r["name"]] += 1
             e = {"name": r["name"], "ticker": tick, "amount": r["amount"], "share": r["share"], "segment": r["segment"]}
             sellers[pack["code"]].append(e)

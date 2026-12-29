@@ -234,6 +234,18 @@ def breakdown_kind(basis: str) -> str:
 HISTORY_DROPPED: list[str] = []   # 推移の最新年度がいまの事業の表と合わず、推移を出さなかった会社
 
 
+def period_months(pack: dict) -> int | None:
+    """当期が 12 か月でない (決算期の変更などの変則決算) 時に、その月数を返す。12 か月の時は None。
+    変則決算の会社は、前期 (ふつう 12 か月) と当期を並べると期間の違う数字の比べになる (ヤーマン 8 か月・タイミー 6 か月・燦HD 17 か月)。
+    画面の「前期比」に出さないよう、前期の数字を書き出さない。2026-12-29"""
+    from datetime import date
+    try:
+        days = (date.fromisoformat(pack["periodEnd"]) - date.fromisoformat(pack["periodStart"])).days + 1
+    except (KeyError, TypeError, ValueError):
+        return None
+    return None if 350 <= days <= 380 else max(1, round(days / 30.44))
+
+
 def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
     q = Quotes(pack)
     s = pack["segments"]
@@ -250,6 +262,11 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
         "ordinaryIncome": t.get("ordinaryIncome", {}).get("cur"), "ordinaryIncomePrior": t.get("ordinaryIncome", {}).get("pri"),
         "netIncome": t.get("netIncome", {}).get("cur"), "netIncomePrior": t.get("netIncome", {}).get("pri"),
     }
+    odd = period_months(pack)
+    if odd:
+        res["periodMonths"] = odd
+        for k in ("revenuePrior", "operatingIncomePrior", "ordinaryIncomePrior", "netIncomePrior"):
+            res.pop(k, None)
     names = [x["name"] for x in f["segments"]]
     res["segmentBasis"] = f.get("segmentBasis") or ("商品の柱" if not multi else "地域別" if regional_basis(names) else "事業別")
     if multi and f.get("reconciled", {}).get("revenue"):
@@ -286,6 +303,9 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
             continue   # 有報の「その他」の行に従業員数や設備投資しか無い時 (エプソンなど 7 社) は、画面で空の行になるだけなので出さない。2026-12-24
         e = {k: x[k] for k in ("name", "revenue", "revenuePrior", "revenueShare", "revenueTotal", "revenueTotalPrior", "profit", "profitPrior",
                                "margin", "profitShare", "assets", "depreciation", "capex", "assetIncrease", "rnd", "employees") if x.get(k) is not None}
+        if odd:
+            for k in ("revenuePrior", "revenueTotalPrior", "profitPrior"):
+                e.pop(k, None)
         if f.get("profitShareNoOther") and x.get("profit") is not None and x.get("profitShare") is None:
             e.pop("margin", None)   # 「その他」の利益が配当など調整額で消える物の時は、利益率も出さない (コムシス HD の 68.7% など)
         if x.get("business"):
@@ -310,6 +330,8 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
     if res.get("segmentShareBase") == "consolidated" and tot_share > 100.3:
         # 調整額 (セグメント間の取引の消去など) がマイナスの会社は、事業の割合を足すと 100% を超える (イオン 100.5%。2026-12-24)
         res["segmentsNote"] += "調整額 (セグメント間の取引の消去など) がマイナスなので、事業の割合を足すと 100% を少し超える。"
+    if odd:
+        res["segmentsNote"] = res.get("segmentsNote", "") + f"当期は{odd}か月の決算なので、前期との増減は出していない。"
     if f.get("company"):
         res["company"] = block(f["company"], "company", q)
     if f.get("drivers"):
@@ -323,7 +345,7 @@ def to_site(f: dict, pack: dict) -> tuple[dict, dict]:
         items = []
         for it in b["items"]:
             e = {"label": it["label"], "amount": int(round(it["amount"] * u)), "share": round(it["amount"] / tot * 100, 1) if tot else None}
-            if it.get("amountPrior") is not None:
+            if it.get("amountPrior") is not None and not odd:
                 e["amountPrior"] = int(round(it["amountPrior"] * u))
             if it.get("note"):
                 e["note"] = it["note"]
