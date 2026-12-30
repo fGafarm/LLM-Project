@@ -265,6 +265,188 @@ def trunc_only(src: Source, v: float, prec: float) -> float | None:
     return best
 
 
+YEN_UNIT = {"千円": 10**3, "百万円": 10**6, "万円": 10**4, "億円": 10**8, "兆円": 10**12, "円": 1}
+UNIT_AFTER = re.compile(r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)[ 　]*(千円|百万円|万円|億円|兆円|円)?")
+
+
+def unit_index(src: Source) -> dict[float, set]:
+    """材料の数字 → その直後に書いてある円の単位 (書いていなければ None)。表の欄の数字は単位が見出しにあるので None になる"""
+    if getattr(src, "_units", None) is None:
+        idx: dict[float, set] = {}
+        for m in UNIT_AFTER.finditer(src.all):
+            if src.all[max(0, m.start() - 1):m.start()] in ("億", "兆"):   # 「7億3,888万円」の 3,888 は組の一部
+                continue
+            try:
+                x = float(m.group(1).replace(",", ""))
+            except ValueError:
+                continue
+            idx.setdefault(x, set()).add(YEN_UNIT.get(m.group(2)) if m.group(2) else None)
+        src._units = idx
+        src._pv = sorted({ph["value"] for ph in phrases(src.all)} | src.fact_vals)
+    return src._units
+
+
+def unit_slip(src: Source, v: float, precs) -> str | None:
+    """金額 v が、材料に単位つきで書いてある数字を「別の単位」で読んだ時だけ合う時、その材料の書き方を返す。
+    例: 材料「解約返戻金73,888千円」を 7億3,888万円 と書いた (10 倍)。12-30 の試験で検査をすり抜けた型。
+    丸め方 (precs) のどれか 1 つでも、単位の合う数字か単位の分からない数字 (表の欄) で合えば、読み違いとは言えないので None"""
+    idx = unit_index(src)
+    slip = None
+    for prec in sorted({pr for pr, _ in precs}):
+        i = bisect.bisect_left(src._pv, v - prec - 1e-9)
+        if i < len(src._pv) and src._pv[i] <= v + prec + 1e-9:
+            return None   # 単位つきで読んだ値そのものが材料にある
+        for u in (1, 10**3, 10**4, 10**6, 10**8, 10**12):
+            lo, hi = (v - prec / 2) / u, (v + prec) / u
+            j = bisect.bisect_left(src.raw, lo - 1e-9)
+            while j < len(src.raw) and src.raw[j] < hi + 1e-9:
+                x = src.raw[j]
+                j += 1
+                q = x * u / prec
+                if not (abs(math.floor(q + 1e-9) * prec - v) < prec * 1e-6 or abs(half_up(q) * prec - v) < prec * 1e-6):
+                    continue
+                us = idx.get(x, {None})
+                if None in us or u in us:
+                    return None
+                w = min(us)
+                slip = f"{x:,.0f}{[k for k, s in YEN_UNIT.items() if s == w][0]} = {P.fmt_yen(x * w)}"
+    return slip
+
+
+REL_CATS = {"親会社": "上", "その他の関係会社": "上", "連結子会社": "下", "子会社": "下", "非連結子会社": "下",
+            "持分法適用関連会社": "下", "持分法適用会社": "下", "持分法適用非連結子会社": "下", "持分法適用子会社": "下",
+            "関連会社": "下", "持分法適用の関連会社": "下", "関連会社等": "下"}
+REL_WORD = r"(親会社|子会社|持分法適用(?:関連)?会社|関連会社|その他の関係会社)"
+
+
+def related_companies(pack: dict) -> dict[str, tuple[str, str]]:
+    """「関係会社の状況」の表から、会社名 → (区分, 上/下)。上 = 会社を持つ側 (親会社・その他の関係会社)、下 = 会社が持つ側"""
+    out: dict[str, tuple[str, str]] = {}
+    for t in pack.get("texts") or []:
+        if t.get("title") != "関係会社の状況":
+            continue
+        cat = None
+        for line in t["text"].splitlines():
+            m = re.fullmatch(r"\s*[（(]([^）)]{2,20})[）)]\s*", line)
+            if m:
+                c = re.sub(r"\s+", "", m.group(1))
+                cat = c if c in REL_CATS else None
+                continue
+            if not cat or "|" not in line:
+                continue
+            name = re.sub(r"[（(]注[^）)]*[）)]|※\d*|\*\d*", "", line.split("|")[0])
+            name = re.sub(r"株式会社|（株）|\(株\)|有限会社|合同会社|\s+", "", nk(name)).strip()
+            if len(name) >= 2:
+                out[name] = (cat, REL_CATS[cat])
+    return out
+
+
+def check_relations(name: str, text: str, rel: dict, fails: list[str]) -> None:
+    """会社どうしの関係の向き。親会社・その他の関係会社 (会社を持つ側) を、会社の子会社・持分法適用会社のように書いていないか。
+    例: 5029「会社はパソナグループを持分法適用会社としている」(表ではパソナグループは「その他の関係会社」= 会社がパソナグループの持分法適用会社)"""
+    t = re.sub(r"株式会社|（株）|\(株\)", "", nk(text))
+    for co, (cat, side) in rel.items():
+        if co not in t:
+            continue
+        e = re.escape(co)
+        pats = [rf"{e}\s*[（(]\s*{REL_WORD}\s*[）)、,・]", rf"{e}を[^。、をが]{{0,15}}?{REL_WORD}(?:と|に)",
+                rf"{e}は(?:会社|グループ|当社)?の?{REL_WORD}(?:で|だ|。|に該当|となって|である)"]
+        for p in pats:
+            for m in re.finditer(p, t):
+                said = m.group(1)
+                said_side = "上" if said in ("親会社", "その他の関係会社") else "下"
+                if said_side != side:
+                    fails.append(f"{name}: 「{m.group(0)[:40]}」— 関係の向きが逆。関係会社の状況の表では {co} は「{cat}」")
+
+
+def standalone_values(pack: dict) -> list[tuple[float, str]]:
+    """「関係会社の状況」の「主要な損益情報等」(子会社 1 社だけの決算の数字) → (円の値, 材料の書き方)。
+    同じ数字が材料のほかの所 (セグメントの表など) にもある時は、連結の数字でもあり得るので外す"""
+    vals: list[tuple[float, str]] = []
+    others = nk("\n".join(t["text"] for t in pack.get("texts") or [] if t.get("title") != "関係会社の状況")) + nk(P.facts_text(pack))
+    for t in pack.get("texts") or []:
+        if t.get("title") != "関係会社の状況":
+            continue
+        for blk in re.findall(r"主要な損益情報等?(.{0,400})", nk(t["text"]), re.S):
+            unit = None
+            for m in re.finditer(r"(?<![\d.,])(\d[\d,]{3,})[ 　]*(千円|百万円)?", blk):
+                if m.group(2):
+                    unit = YEN_UNIT[m.group(2)]
+                if unit and m.group(1) not in others:
+                    vals.append((float(m.group(1).replace(",", "")) * unit, f"{m.group(1)}{'千円' if unit == 10**3 else '百万円'}"))
+    return vals
+
+
+def check_standalone(name: str, text: str, sv: list[tuple[float, str]], fails: list[str]) -> None:
+    """子会社 1 社だけの決算の数字に、「連結会社相互間の内部売上高を除く」を付けて連結の中の数字のように書いていないか。
+    例: 7804「イデイ社の売上高 (連結会社相互間の内部売上高を除く) は…577,993千円」(主要な損益情報等の子会社単体の数字。
+    「内部売上高を除く」は連結売上高の 10% を超えるかを測る時の断りで、この数字の中身の説明ではない)。
+    子会社の数字だと断って書くこと自体は正しいので止めない (公開済み 3,175 社で確かめた)"""
+    units = [nk(text)] if name.startswith("drivers") else re.findall(r"[^。]+。?", nk(text))
+    for sent in units:
+        if "単体" in sent or not re.search(r"内部売上(高)?を除", sent):
+            continue
+        if re.search(r"内部売上(高)?を除い?た額とは限らない", sent):
+            continue   # 正しい断り (4461・7607)
+        if re.search(r"10[%％]|１０[%％]|1割|一割", sent):
+            continue   # 「内部売上高を除く売上が連結の売上の 10% を超える (同社の売上高は…)」は正しい書き方 (1414 など)
+        for ph in phrases(sent):
+            if not ph["suffix"].startswith("円") or ph["sig"] < 3:
+                continue
+            for v, raw in sv:
+                if abs(ph["value"] - v) <= ph["prec"] and abs(ph["value"] - v) <= abs(v) * 0.01:
+                    fails.append(f"{name}: 「{ph['text']}円」は子会社 1 社だけの決算の数字 (関係会社の状況の主要な損益情報 {raw}) なのに、"
+                                 "「内部売上高を除く」を付けて連結の中の数字のように書いている。「◯◯単体の売上高」と書き、その断りは外す")
+                    break
+
+
+def share_targets(src: Source) -> dict[str, set]:
+    """材料で「◯◯」が53.0% のように、名前を付けて書いてある割合 → その名前。名前の付いた割合を書く時は、その名前も書く"""
+    if getattr(src, "_shares", None) is None:
+        d: dict[str, set] = {}
+        for m in re.finditer(r"「([^」]{2,25})」(?:が|は|の(?:売上比率|割合|構成比)は?)\s*(\d{1,2}\.\d)[%％]", src.all):
+            if not re.search(r"率$|利益|増加|伸び", m.group(1)):   # 「売上高営業利益率」などの指標名は言い換えてよい (公開済みで確かめた)
+                d.setdefault(m.group(2), set()).add(m.group(1))
+        src._shares = d
+    return src._shares
+
+
+def check_share_names(out: dict, src: Source, fails: list[str]) -> None:
+    """割合の数字を書いた項目 (drivers・breakdowns の 1 項目、または 1 文) に、材料でその割合に付いている名前が無ければ落とす。
+    例: 556A「主力商品の売上比率 53.0%」(材料では「デンタルふりかけ」1 商品の 53.0%)"""
+    sh = share_targets(src)
+    if not sh:
+        return
+
+    def units(o, path):
+        if isinstance(o, dict):
+            if any(isinstance(v, str) for v in o.values()) and path.startswith(("drivers", "breakdowns", "segments")):
+                yield path, " ".join(str(v) for v in o.values() if isinstance(v, (str, int, float)))
+            for k, v in o.items():
+                if not isinstance(v, str):
+                    yield from units(v, f"{path}.{k}" if path else k)
+        elif isinstance(o, list):
+            for i, v in enumerate(o):
+                if isinstance(v, str):
+                    for s in re.findall(r"[^。]+。?", v):
+                        yield f"{path}[{i}]", s
+                else:
+                    yield from units(v, f"{path}[{i}]")
+        elif isinstance(o, str):
+            for s in re.findall(r"[^。]+。?", o):
+                yield path, s
+
+    for k in ("headline", "summary", "points", "drivers", "breakdowns", "segments", "company", "structure"):
+        if k not in out:
+            continue
+        for where, t in units(out[k], k):
+            tn = nk(t)
+            for pct in set(re.findall(r"(?<![\d.])(\d{1,2}\.\d)[%％]", tn)):
+                names = sh.get(pct)
+                if names and len(names) == 1 and not any(n in tn for n in names):
+                    fails.append(f"{where}: {pct}% は材料では「{next(iter(names))}」の割合。何の割合かが分かるよう、その名前を書く")
+
+
 def eval_formula(formula: str, src: Source) -> tuple[float | None, list[str]]:
     """「45兆2,019億円 ÷ 959万5千台」のような式を計算し直す。数字は全部、材料にある数字でなければならない"""
     f = nk(formula)
@@ -318,6 +500,11 @@ def check_numbers(name: str, text: str, src: Source, calc_vals: list[dict], fail
             fails.append(f"{name}: 「{ph['text']}倍」が材料に無い (自分で割って出した倍率は calcs に式を書く)")
             continue
         if any(src.has_value(v, pr, sg, percent) for pr, sg in ph["precs"]):
+            if not percent and ph["sig"] >= 3 and suf.startswith("円"):
+                slip = unit_slip(src, v, ph["precs"])
+                if slip:
+                    fails.append(f"{name}: 「{ph['text']}円」は材料の {slip} を別の単位で読んでいる疑い (単位を確かめる)")
+                    continue
             if warns is not None and not percent and ph["sig"] >= 3 and suf.startswith("円") and ph["prec"] >= 10**4:
                 r = trunc_only(src, v, ph["prec"])
                 # 有報の本文に同じ形 (「258億円」) でそのまま書いてある数字は、切り捨てではない (別の数字 25,851 とたまたま頭がそろっただけ)
@@ -710,6 +897,14 @@ def check_one(code: str) -> tuple[list[str], list[str], dict | None]:
                 fails.append(f"{bn}: 前期の合計 {P.fmt_yen(tot_pri)} が前期の連結の売上 {P.fmt_yen(rev_pri)} と合わない (合わない時は amountPrior を全部やめる)")
         if len(bd["basis"]) > 20:
             fails.append(f"{bn}.basis: 20字以内 (例 「製品別」「顧客別」「地域別」)")
+    rel = related_companies(pack)
+    sv = standalone_values(pack)
+    for name, t in texts:
+        if rel:
+            check_relations(name, t, rel, fails)
+        if sv:
+            check_standalone(name, t, sv, fails)
+    check_share_names(out, src, fails)
     for name, t in texts:
         check_numbers(name, t, src, calc_vals, fails, warns)
         check_words(name, t, src, fails)
