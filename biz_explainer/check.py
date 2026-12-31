@@ -615,6 +615,32 @@ def check_style(name: str, text: str, fails: list[str], end_mark=True) -> None:
             fails.append(f"{name}: {label} ({m.group(0)})")
 
 
+# 日本語の文字コード (JIS X 0213・cp932) に無い漢字は中国語の簡体字など。「并」は日本語の文ではまず使わない (2026-12-31)
+CN_EXTRA = set("并")
+
+
+def check_hanzi(name: str, text: str, src: Source, fails: list[str]) -> None:
+    bad = []
+    for ch in dict.fromkeys(text):
+        if not ("\u3400" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff" or "\U00020000" <= ch <= "\U0003134f"):
+            continue
+        if ch in src.flat:
+            continue
+        if ch in CN_EXTRA:
+            bad.append(ch)
+            continue
+        for enc in ("euc_jis_2004", "cp932"):
+            try:
+                ch.encode(enc)
+                break
+            except UnicodeEncodeError:
+                pass
+        else:
+            bad.append(ch)
+    if bad:
+        fails.append(f"{name}: 日本語に無い漢字 (簡体字など) {''.join(bad)}")
+
+
 def check_quote(name: str, quote, src: Source, fails: list[str]) -> None:
     if not isinstance(quote, str) or not (10 <= len(quote) <= 200):
         fails.append(f"{name}: quote が無いか、長さが 10〜200字でない")
@@ -774,13 +800,19 @@ def check_one(code: str) -> tuple[list[str], list[str], dict | None]:
             texts.append((f"{tag}.business", s["business"]))
         if length(f"{tag}.numbers", s.get("numbers"), 40, 300, fails):
             texts.append((f"{tag}.numbers", s["numbers"]))
+        qs = s.get("numbersQuotes")
         if isinstance(s.get("numbers"), str) and CAUSE.search(s["numbers"]):
-            qs = s.get("numbersQuotes")
             if not isinstance(qs, list) or not (1 <= len(qs) <= 3):
                 fails.append(f"{tag}.numbersQuotes: numbers に増減の理由を書いたら、その根拠の一節を 1〜3 件")
-            else:
-                for j, q in enumerate(qs):
-                    check_quote(f"{tag}.numbersQuotes[{j}]", q, src, fails)
+                qs = None
+        # 理由の言葉が無くても、書いた引用は必ず有報と照らす (「低迷した」は CAUSE に当たらず、簡体字入りの引用が通っていた。2026-12-31)
+        if isinstance(qs, list):
+            if len(qs) > 3:
+                fails.append(f"{tag}.numbersQuotes: 1〜3 件")
+            for j, q in enumerate(qs):
+                check_quote(f"{tag}.numbersQuotes[{j}]", q, src, fails)
+        elif qs is not None and "numbersQuotes" in s:
+            fails.append(f"{tag}.numbersQuotes: 配列で書く")
         check_block(tag, s, src, pack, fails, texts, need_text=True)
         for key in ("business", "numbers"):
             if isinstance(s.get(key), str):
@@ -908,6 +940,7 @@ def check_one(code: str) -> tuple[list[str], list[str], dict | None]:
     for name, t in texts:
         check_numbers(name, t, src, calc_vals, fails, warns)
         check_words(name, t, src, fails)
+        check_hanzi(name, t, src, fails)
         if not name.startswith(("drivers", "breakdown")):
             check_style(name, t, fails, end_mark=name != "headline")
     for name, t in texts:   # 取引のつながりの表は全部ではない (表で書いている会社だけ) → 社数を言い切らない
